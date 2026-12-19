@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec
 description: System-level architecture spec for axicontrol, ready to hand off for implementation
+board: main
 lane: done
 tags: wayfinder:map
 created-at: "2026-07-31"

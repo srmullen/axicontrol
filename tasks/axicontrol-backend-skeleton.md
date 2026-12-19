@@ -1,6 +1,7 @@
 ---
 name: axicontrol-backend-skeleton
 description: Device-pinned backend skeleton deployable to k8s with embedded SQLite
+board: main
 lane: done
 tags: ready-for-agent, user-management
 created-at: "2026-08-03"

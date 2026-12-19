@@ -1,6 +1,7 @@
 ---
 name: axicontrol-device-config-presets
 description: Manage Device Config and named Presets for plot configuration
+board: main
 lane: done
 tags: ready-for-agent, user-management
 created-at: "2026-08-03"

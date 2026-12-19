@@ -1,6 +1,7 @@
 ---
 name: axicontrol-layers-pause-ui
 description: Layers-mode awaiting-next-pass screen shows finished/next layer label, preview, and progress
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

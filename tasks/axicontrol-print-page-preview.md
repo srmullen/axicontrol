@@ -1,6 +1,7 @@
 ---
 name: axicontrol-print-page-preview
 description: New per-upload print page showing whole-document preview; replaces inline uploads-list preview
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

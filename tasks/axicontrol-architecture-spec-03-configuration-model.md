@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-03-configuration-model
 description: How AxiDraw CLI configuration options are modeled and stored
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

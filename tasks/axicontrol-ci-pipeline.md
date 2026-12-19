@@ -1,6 +1,7 @@
 ---
 name: axicontrol-ci-pipeline
 description: 'Dagger-driven CI: lint, test, build, and publish the container image to GHCR'
+board: main
 lane: done
 tags: ready-for-agent, user-management
 created-at: "2026-08-03"

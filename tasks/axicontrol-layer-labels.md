@@ -1,6 +1,7 @@
 ---
 name: axicontrol-layer-labels
 description: DiscoverLayers returns raw layer label text; print page shows a labeled layer list
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

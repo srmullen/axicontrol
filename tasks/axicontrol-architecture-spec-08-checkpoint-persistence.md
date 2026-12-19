@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-08-checkpoint-persistence
 description: Where Pass checkpoint files (axicli resume output SVGs) are persisted and whether they survive pod restarts
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-09-primary-datastore
 description: What storage technology backs axicontrol's structured records (jobs, passes, presets, device config, etc.)
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

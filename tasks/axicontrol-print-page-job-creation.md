@@ -1,6 +1,7 @@
 ---
 name: axicontrol-print-page-job-creation
 description: Move job creation onto the print page; show this upload's own in-progress job inline; remove /jobs new-job form
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

@@ -1,6 +1,7 @@
 ---
 name: axicontrol-print-whole-job
 description: Print a whole-file plot job end to end
+board: main
 lane: done
 tags: ready-for-agent, user-management
 created-at: "2026-08-03"

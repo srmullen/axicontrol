@@ -1,6 +1,7 @@
 ---
 name: axicontrol-uploads-home-dragdrop
 description: Uploads page becomes the app home page, with drag-and-drop upload support
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

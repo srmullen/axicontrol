@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-07-service-shape
 description: Whether axicontrol is one backend or split into a device controller plus a web API
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

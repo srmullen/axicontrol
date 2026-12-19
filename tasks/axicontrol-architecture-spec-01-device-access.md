@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-01-device-access
 description: How the k8s-deployed service gets physical access to the USB-attached AxiDraw plotter
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

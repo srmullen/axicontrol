@@ -1,6 +1,7 @@
 ---
 name: axicontrol-single-layer-mode
 description: 'Single Layer plot mode: pick one labeled layer, preview it live, submit a one-Pass job for it alone'
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

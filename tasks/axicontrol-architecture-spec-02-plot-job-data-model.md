@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-02-plot-job-data-model
 description: 'Data model for a plot job: states, and how AxiDraw layers relate to a job'
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"

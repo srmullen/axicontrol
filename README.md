@@ -33,8 +33,8 @@ Essentially all of the cli should be exposed for use somehow.
 
 ## TODO
 
-- The main page of the application should be the uploads page.
-- Drag and drop upload should be supported.
-- Should be able to click on the upload and be taken to the page to preview and print it.
-- On the print page you should be able to plot either the whole document, or an individual layer. The way plotting layers works right now is confusing and not clear.
-- Should be able to preview what just a layer looks like.
+- Cancel job
+- Testing should have presets and axidraw configurations available.
+- Remove testing page. Testing controls should be on the print page.
+- Print input validations (currently allows negative inputs, shouldn't allow selection from outside of range)
+- Motors should stop automatically when a job is complete

@@ -1,6 +1,7 @@
 ---
 name: axicontrol-device-busy-visibility
 description: Any print page shows when the AxiDraw is busy with a different upload's job
+board: main
 lane: done
 tags: ready-for-agent
 created-at: "2026-08-11"

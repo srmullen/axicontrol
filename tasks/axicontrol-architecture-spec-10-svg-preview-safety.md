@@ -1,6 +1,7 @@
 ---
 name: axicontrol-architecture-spec-10-svg-preview-safety
 description: How uploaded SVGs are served for direct browser rendering safely, given they can embed script/event-handler content
+board: main
 lane: done
 tags: wayfinder:grilling
 created-at: "2026-07-31"
