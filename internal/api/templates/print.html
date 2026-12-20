@@ -175,7 +175,12 @@
   <p>Status: {{.Status}}
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </p>
-  {{if eq .Status "failed"}}<button hx-post="/jobs/{{.ID}}/retry" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Retry</button>{{end}}
+  <div class="inline">
+    {{if eq .Status "printing"}}<button hx-post="/jobs/{{.ID}}/pause" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML">Pause</button>{{end}}
+    {{if eq .Status "paused"}}<button hx-post="/jobs/{{.ID}}/resume" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML">Resume</button>{{end}}
+    {{if eq .Status "failed"}}<button hx-post="/jobs/{{.ID}}/retry" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Retry</button>{{end}}
+    {{if .InProgress}}<button hx-post="/jobs/{{.ID}}/cancel" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-confirm="Cancel this job?">Cancel</button>{{end}}
+  </div>
 </div>
 {{end}}
 

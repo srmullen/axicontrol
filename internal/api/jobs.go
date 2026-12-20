@@ -805,14 +805,12 @@ func (s *Server) renderCurrentJobRow(w http.ResponseWriter, r *http.Request, job
 	s.renderJobActionResult(w, r, jobID)
 }
 
-// renderJobActionResult re-loads jobID's row and renders it as whichever
-// fragment its caller actually needs back: /jobs's plain job_row, or (when
-// the action — Advance or Retry — was triggered from the print page's own
-// status card) print_job_status. Both
-// pages share these same action endpoints (advance/retry/pause/resume/
-// cancel), and htmx's own HX-Target request header (naming the triggering
-// element's target id) is what tells them apart, mirroring the GET-side
-// split between handleShowJobRow and handleShowJobPrintStatus.
+// renderJobActionResult re-loads jobID's row and renders it for the request
+// that acted on it. The print page's Current job card is the only page that
+// offers Job actions (/jobs is read-only history), and its buttons target
+// that card, which htmx's HX-Target request header names — so such a
+// request gets print_job_status back. Any other caller (a script, say) gets
+// the plain job_row fragment.
 func (s *Server) renderJobActionResult(w http.ResponseWriter, r *http.Request, jobID int64) {
 	v, ok := s.loadJobRowOrNotFound(w, r, jobID)
 	if !ok {
@@ -839,12 +837,12 @@ func (s *Server) handlePauseJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "printing" {
-		writeError(w, http.StatusConflict, "job is not currently printing")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not currently printing")
 		return
 	}
 
 	if !s.requestInterrupt(pass.ID, "paused") {
-		writeError(w, http.StatusConflict, "pass is no longer running")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 		return
 	}
 
@@ -863,12 +861,12 @@ func (s *Server) handleResumeJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "paused" {
-		writeError(w, http.StatusConflict, "job is not paused")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not paused")
 		return
 	}
 
 	if reason := s.tryStartNextPass(); reason != "" {
-		writeError(w, http.StatusConflict, reason)
+		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
 		return
 	}
 
@@ -891,7 +889,7 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	switch jobStatus {
 	case "printing":
 		if !s.requestInterrupt(pass.ID, "cancelled") {
-			writeError(w, http.StatusConflict, "pass is no longer running")
+			s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 			return
 		}
 	case "queued", "awaiting-next-pass", "paused":
@@ -906,7 +904,7 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 			// between loadActivePassForJobOrNotFound above and this
 			// attempt — interrupt it instead, same as the "printing" case.
 			if !s.requestInterrupt(pass.ID, "cancelled") {
-				writeError(w, http.StatusConflict, "pass is no longer running")
+				s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 				return
 			}
 			break
@@ -922,7 +920,7 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		}
 		s.releaseDevice(true)
 	default:
-		writeError(w, http.StatusConflict, "job cannot be cancelled from its current state")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job cannot be cancelled from its current state")
 		return
 	}
 

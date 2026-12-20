@@ -1287,3 +1287,99 @@ func TestTryCancelIfNotRunningSucceedsWhenPendingOrPaused(t *testing.T) {
 		require.Equal(t, "cancelled", passStatus(t, s, passID))
 	}
 }
+
+// jobActionPattern matches any button that posts a Job action.
+var jobActionPattern = regexp.MustCompile(`hx-post="/jobs/\d+/(advance|pause|resume|cancel|retry)"`)
+
+func TestJobsPageIsReadOnlyHistory(t *testing.T) {
+	t.Run("awaiting-next-pass", func(t *testing.T) {
+		s := newTestServer(t)
+		fileID, presetID := seedLayeredFileAndPreset(t, s)
+		jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+		require.NotRegexp(t, jobActionPattern, jobsPage(t, s), "/jobs is read-only history; the print page is the only place that acts on a Job")
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+	})
+	t.Run("printing", func(t *testing.T) {
+		s := newTestServer(t)
+		fileID, _ := seedFileAndPreset(t, s)
+		jobID := startInterruptiblePass(t, s, fileID)
+
+		require.NotRegexp(t, jobActionPattern, jobsPage(t, s))
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+
+		require.Equal(t, http.StatusOK, postJob(t, s, jobID, "pause").Code)
+		require.Eventually(t, func() bool {
+			return strings.Contains(jobRow(t, s, jobID), "paused")
+		}, 2*time.Second, 10*time.Millisecond)
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+	})
+}
+
+func TestPrintPageCurrentJobOffersPauseResumeAndCancel(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	jobID := startInterruptiblePass(t, s, fileID)
+	target := `hx-target="#print-job-` + itoa(jobID) + `"`
+
+	status := printStatus(t, s, jobID)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/pause"[^>]*`+target, status)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*`+target, status)
+	require.NotContains(t, status, "/resume")
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "pause").Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "paused")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	status = printStatus(t, s, jobID)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/resume"[^>]*`+target, status)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*`+target, status)
+	require.NotContains(t, status, "/pause")
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "cancel").Code)
+	status = printStatus(t, s, jobID)
+	require.Contains(t, status, "cancelled")
+	require.NotRegexp(t, jobActionPattern, status, "a terminal Job offers no actions")
+}
+
+func TestPrintPageCurrentJobOffersCancelWhileAwaitingNextPass(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*hx-target="#print-job-`+itoa(jobID)+`"`, printStatus(t, s, jobID))
+}
+
+// postJobFromPrintPage posts a Job action the way the print page's status
+// card does: targeting that card, with the Plot Settings inputs.
+func postJobFromPrintPage(t *testing.T, s *Server, jobID int64, action string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/jobs/"+itoa(jobID)+"/"+action, strings.NewReader(withPlotSettings(nil).Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Target", "print-job-"+itoa(jobID))
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestRejectedPauseResumeCancelShowInPrintPageCard(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	for action, msg := range map[string]string{
+		"pause":  "job is not currently printing",
+		"resume": "job is not paused",
+	} {
+		rr := postJobFromPrintPage(t, s, jobID, action)
+		require.Equal(t, http.StatusOK, rr.Code, "%s: htmx only swaps a 2xx, so the rejection renders inside the status card", action)
+		require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(jobID)+`"`)
+		require.Contains(t, rr.Body.String(), msg)
+	}
+
+	require.Equal(t, http.StatusOK, postJobFromPrintPage(t, s, jobID, "cancel").Code)
+	rr := postJobFromPrintPage(t, s, jobID, "cancel")
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "job cannot be cancelled from its current state")
+}
