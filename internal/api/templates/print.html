@@ -75,7 +75,7 @@
 {{define "print_preset_selector"}}
 <label id="preset-selector">Preset
   <select name="preset_id" hx-get="/plot-settings" hx-trigger="change" hx-target="#plot-settings" hx-swap="outerHTML" hx-include="#plot-settings">
-    <option value="">None</option>
+    <option value=""{{if eq .PresetID 0}} selected{{end}}>None</option>
     {{range .Presets}}<option value="{{.ID}}"{{if eq .ID $.PresetID}} selected{{end}}>{{.Name}}{{if and (eq .ID $.PresetID) $.PresetModified}} (modified){{end}}</option>{{end}}
   </select>
 </label>

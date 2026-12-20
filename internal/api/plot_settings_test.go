@@ -92,6 +92,7 @@ func TestPrintPageRendersEveryPlotSettingFilledWithDefaults(t *testing.T) {
 	}
 	require.Contains(t, body, `name="const_speed"`)
 	require.Contains(t, body, "Pen down position")
+	require.Contains(t, body, `<select name="preset_id" hx-get="/plot-settings"`, "choosing a Preset must request the server-rendered section")
 	require.NotContains(t, strings.ToLower(body), "override")
 	require.NotContains(t, body, "preset default")
 }
@@ -314,4 +315,56 @@ func TestChoosingPresetFillsEveryPlotSettingsInput(t *testing.T) {
 	require.Contains(t, body, `<option value="true" selected>on</option>`)
 	require.Contains(t, body, `<option value="`+itoa(presetID)+`" selected>bold</option>`)
 	require.NotContains(t, body, "(modified)")
+}
+
+func TestChoosingNoPresetKeepsCurrentValues(t *testing.T) {
+	s := newTestServer(t)
+	createBoldPreset(t, s)
+
+	form := plotSettingsValues()
+	form.Set("preset_id", "")
+	form.Set("pen_pos_down", "33")
+	form.Set("const_speed", "true")
+	rr := plotSettingsFragment(t, s, "/plot-settings", form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	body := rr.Body.String()
+
+	require.Contains(t, body, `name="pen_pos_down" value="33"`)
+	require.Contains(t, body, `name="accel" value="75"`)
+	require.Contains(t, body, `<option value="true" selected>on</option>`)
+	require.Contains(t, body, `<option value="" selected>None</option>`)
+}
+
+func TestEditingValueAfterChoosingPresetShowsModified(t *testing.T) {
+	s := newTestServer(t)
+	presetID := createBoldPreset(t, s)
+
+	form := plotSettingsValues()
+	form.Set("preset_id", itoa(presetID))
+	body := plotSettingsFragment(t, s, "/plot-settings", form).Body.String()
+	require.NotContains(t, body, "(modified)")
+
+	// The page now holds the Preset's values; the operator edits one.
+	filled := url.Values{
+		"preset_id":      {itoa(presetID)},
+		"speed_pendown":  {"15"},
+		"speed_penup":    {"80"},
+		"accel":          {"90"},
+		"pen_pos_down":   {"30"},
+		"pen_pos_up":     {"65"},
+		"pen_rate_lower": {"40"},
+		"pen_rate_raise": {"45"},
+		"pen_delay_down": {"100"},
+		"pen_delay_up":   {"120"},
+		"const_speed":    {"true"},
+	}
+	rr := plotSettingsFragment(t, s, "/plot-settings/preset-selector", filled)
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), `selected>bold</option>`)
+	require.NotContains(t, rr.Body.String(), "(modified)")
+
+	filled.Set("pen_pos_down", "35")
+	rr = plotSettingsFragment(t, s, "/plot-settings/preset-selector", filled)
+	require.Contains(t, rr.Body.String(), `selected>bold (modified)</option>`)
+	require.NotContains(t, rr.Body.String(), `name="pen_pos_down"`, "only the selector is re-rendered")
 }
