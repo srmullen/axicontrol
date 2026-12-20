@@ -2,6 +2,7 @@
 <h1>{{.Upload.Filename}}</h1>
 {{template "print_preview" .}}
 {{template "print_plot_settings" .}}
+{{template "print_setup" .Setup}}
 {{template "print_section" .}}
 {{end}}
 
@@ -79,6 +80,45 @@
     {{range .Presets}}<option value="{{.ID}}"{{if eq .ID $.PresetID}} selected{{end}}>{{.Name}}{{if and (eq .ID $.PresetID) $.PresetModified}} (modified){{end}}</option>{{end}}
   </select>
 </label>
+{{end}}
+
+{{/* print_setup is the Setup section (the former Testing page). It is its
+     own block so a Setup action re-renders only it, never the Plot Settings
+     inputs; every action includes #plot-settings so axicli runs with the
+     values on screen, unsaved edits included. hx-target/hx-swap/hx-include
+     are inherited by every button and the Move form. */}}
+{{define "print_setup"}}
+<div id="setup-section" hx-target="#setup-section" hx-swap="outerHTML" hx-include="#plot-settings">
+  <h2>Setup</h2>
+  <p>Move-to-coordinate is tracked in memory only — it resets to (0, 0) on restart and whenever you re-home.</p>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Output}}<pre>{{.Output}}</pre>{{end}}
+  {{if .MotorsDisabled}}<p class="warning">Motors disabled &mdash; carriage can be moved by hand; position unknown until re-enabled.</p>{{end}}
+  <p>Tracked carriage position: ({{.CarriageX}}, {{.CarriageY}}) in</p>
+
+  <div class="inline">
+    {{if .MotorsDisabled}}
+    <button hx-post="/setup/enable-xy">Enable motors</button>
+    {{else}}
+    <button hx-post="/setup/disable-xy">Disable motors</button>
+    {{end}}
+  </div>
+
+  <div class="inline">
+    <button hx-post="/setup/sysinfo">Check status</button>
+    <button hx-post="/setup/cycle">Cycle pen</button>
+    <button hx-post="/setup/toggle">Toggle pen</button>
+    <button hx-post="/setup/align">Align</button>
+    <button hx-post="/setup/walk-home" {{if .MotorsDisabled}}disabled{{end}}>Home</button>
+  </div>
+
+  <h3>Move to coordinate</h3>
+  <form class="inline" hx-post="/setup/move">
+    <label>X (in) <input type="number" step="any" name="x" required {{if .MotorsDisabled}}disabled{{end}}></label>
+    <label>Y (in) <input type="number" step="any" name="y" required {{if .MotorsDisabled}}disabled{{end}}></label>
+    <button type="submit" {{if .MotorsDisabled}}disabled{{end}}>Move</button>
+  </form>
+</div>
 {{end}}
 
 {{define "plot_settings_summary"}}
