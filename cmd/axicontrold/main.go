@@ -48,7 +48,7 @@ func run(logger *slog.Logger) error {
 
 	httpServer := &http.Server{
 		Addr:    ":" + cfg.Port,
-		Handler: api.NewServer(db, files, cfg.DevicePath, logger),
+		Handler: api.NewServer(db, files, cfg.DevicePath, cfg.AxicliBin, logger),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -56,7 +56,7 @@ func run(logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("axicontrold listening", "port", cfg.Port, "db_path", cfg.DBPath, "device_path", cfg.DevicePath)
+		logger.Info("axicontrold listening", "port", cfg.Port, "db_path", cfg.DBPath, "device_path", cfg.DevicePath, "axicli_bin", cfg.AxicliBin)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

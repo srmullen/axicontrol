@@ -246,7 +246,7 @@ func TestUploadsPersistAcrossReopen(t *testing.T) {
 	require.NoError(t, err)
 	fs1, err := filestore.NewPVStore(filesRoot)
 	require.NoError(t, err)
-	s := NewServer(db, fs1, "", testLogger())
+	s := NewServer(db, fs1, "", "axicli", testLogger())
 
 	require.Equal(t, http.StatusOK, doMultipartUpload(t, s, "drawing.svg", []byte(validSVG)).Code)
 	require.NoError(t, db.Close())
@@ -256,7 +256,7 @@ func TestUploadsPersistAcrossReopen(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, db2.Close()) })
 	fs2, err := filestore.NewPVStore(filesRoot)
 	require.NoError(t, err)
-	s2 := NewServer(db2, fs2, "", testLogger())
+	s2 := NewServer(db2, fs2, "", "axicli", testLogger())
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/uploads", nil)

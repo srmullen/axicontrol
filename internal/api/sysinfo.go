@@ -35,15 +35,23 @@ func (s *Server) handleSysinfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sysinfoResponse{Output: string(out)})
 }
 
-// runAxicliCmd shells out to the axicli binary. It's the production
-// implementation of Server.runAxicli; tests substitute a fake. ctx
+// axicliRunner returns the production implementation of Server.runAxicli,
+// running bin (axicli, or a stand-in such as axisim) via runAxicliCmd;
+// tests substitute a fake.
+func axicliRunner(bin string) func(ctx context.Context, args ...string) ([]byte, error) {
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		return runAxicliCmd(ctx, bin, args...)
+	}
+}
+
+// runAxicliCmd shells out to bin, the configured axicli program. ctx
 // cancellation sends SIGINT rather than the exec package's default
 // SIGKILL, and (WaitDelay left unset) waits indefinitely for axicli to
 // exit on its own rather than forcing it — pausing a plot means finishing
 // the current line segment and writing a checkpoint before exiting, not an
 // instant kill.
-func runAxicliCmd(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "axicli", args...)
+func runAxicliCmd(ctx context.Context, bin string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Cancel = func() error {
 		return cmd.Process.Signal(os.Interrupt)
 	}

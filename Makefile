@@ -7,8 +7,9 @@ help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "%-14s %s\n", $$1, $$2}'
 
 .PHONY: build
-build: ## Compile the axicontrold binary into ./bin
+build: ## Compile the axicontrold and axisim binaries into ./bin
 	go build -o bin/$(BINARY) ./cmd/axicontrold
+	go build -o bin/axisim ./cmd/axisim
 
 .PHONY: run
 run: ## Run the service locally (override port: make run PORT=9090)

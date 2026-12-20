@@ -87,14 +87,15 @@ type Server struct {
 }
 
 // NewServer constructs a Server with routes registered and ready to serve.
-func NewServer(db *sql.DB, files filestore.FileStore, devicePath string, logger *slog.Logger) *Server {
+// axicliBin is the program every device call runs (see axicliRunner).
+func NewServer(db *sql.DB, files filestore.FileStore, devicePath, axicliBin string, logger *slog.Logger) *Server {
 	s := &Server{
 		mux:            http.NewServeMux(),
 		db:             db,
 		files:          files,
 		devicePath:     devicePath,
 		logger:         logger,
-		runAxicli:      runAxicliCmd,
+		runAxicli:      axicliRunner(axicliBin),
 		templates:      parseTemplates(),
 		subscribers:    map[chan jobEvent]struct{}{},
 		httpClient:     &http.Client{Timeout: webhookTimeout},

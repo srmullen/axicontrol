@@ -300,7 +300,7 @@ func TestSetupActionsPassDevicePath(t *testing.T) {
 	db, err := store.Open(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	s := NewServer(db, newTestFileStore(t), "/dev/axidraw", testLogger())
+	s := NewServer(db, newTestFileStore(t), "/dev/axidraw", "axicli", testLogger())
 
 	var gotArgs []string
 	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
@@ -481,7 +481,7 @@ func TestSetupPositionResetsAcrossServerRestart(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "axicontrol.sqlite")
 	db, err := store.Open(dbPath)
 	require.NoError(t, err)
-	s := NewServer(db, newTestFileStore(t), "", testLogger())
+	s := NewServer(db, newTestFileStore(t), "", "axicli", testLogger())
 	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
@@ -499,7 +499,7 @@ func TestSetupPositionResetsAcrossServerRestart(t *testing.T) {
 	db2, err := store.Open(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db2.Close()) })
-	s2 := NewServer(db2, newTestFileStore(t), "", testLogger())
+	s2 := NewServer(db2, newTestFileStore(t), "", "axicli", testLogger())
 
 	fileID, _ := seedFileAndPreset(t, s2)
 	require.Contains(t, printPage(t, s2, fileID).Body.String(), "Tracked carriage position: (0, 0)")

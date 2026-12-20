@@ -13,11 +13,12 @@ func TestLoad(t *testing.T) {
 		dataDir    string
 		dbPath     string
 		port       string
+		axicliBin  string
 		want       Config
 	}{
 		{
 			name: "defaults",
-			want: Config{DevicePath: "", DataDir: "./data", DBPath: "data/db/axicontrol.sqlite", Port: "8080"},
+			want: Config{DevicePath: "", DataDir: "./data", DBPath: "data/db/axicontrol.sqlite", Port: "8080", AxicliBin: "axicli"},
 		},
 		{
 			name:       "values from env",
@@ -25,12 +26,13 @@ func TestLoad(t *testing.T) {
 			dataDir:    "/data",
 			dbPath:     "/data/db/custom.sqlite",
 			port:       "9090",
-			want:       Config{DevicePath: "/dev/axidraw", DataDir: "/data", DBPath: "/data/db/custom.sqlite", Port: "9090"},
+			axicliBin:  "/opt/bin/axisim",
+			want:       Config{DevicePath: "/dev/axidraw", DataDir: "/data", DBPath: "/data/db/custom.sqlite", Port: "9090", AxicliBin: "/opt/bin/axisim"},
 		},
 		{
 			name:    "db path defaults under a custom data dir",
 			dataDir: "/srv/axicontrol",
-			want:    Config{DevicePath: "", DataDir: "/srv/axicontrol", DBPath: "/srv/axicontrol/db/axicontrol.sqlite", Port: "8080"},
+			want:    Config{DevicePath: "", DataDir: "/srv/axicontrol", DBPath: "/srv/axicontrol/db/axicontrol.sqlite", Port: "8080", AxicliBin: "axicli"},
 		},
 	}
 
@@ -40,6 +42,7 @@ func TestLoad(t *testing.T) {
 			t.Setenv("AXICONTROL_DATA_DIR", tt.dataDir)
 			t.Setenv("AXICONTROL_DB_PATH", tt.dbPath)
 			t.Setenv("AXICONTROL_PORT", tt.port)
+			t.Setenv("AXICONTROL_AXICLI_BIN", tt.axicliBin)
 
 			assert.Equal(t, tt.want, Load())
 		})
