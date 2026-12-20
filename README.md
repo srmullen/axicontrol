@@ -34,8 +34,6 @@ Essentially all of the cli should be exposed for use somehow.
 ## TODO
 
 - Cancel job
-- Testing should have presets and axidraw configurations available.
-- Remove testing page. Testing controls should be on the print page.
 - Print input validations (currently allows negative inputs, shouldn't allow selection from outside of range)
 - Motors should stop automatically when a job is complete
 

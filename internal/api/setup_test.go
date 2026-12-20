@@ -101,7 +101,8 @@ func enableMotors(t *testing.T, s *Server) {
 }
 
 // postSetup posts a Setup action the way the print page does: with the
-// Plot Settings inputs (defaults unless form overrides them) included.
+// Plot Settings inputs included: the defaults, except for any field form
+// itself carries.
 func postSetup(t *testing.T, s *Server, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	return doForm(t, s, http.MethodPost, path, withPlotSettings(form))
