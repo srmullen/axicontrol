@@ -246,6 +246,10 @@ func (s *Server) executePass(passID int64) {
 		return
 	}
 
+	// The carriage is back home whether or not the status write below
+	// succeeds — it reflects the hardware, not the database.
+	s.markCarriageHome()
+
 	if !s.setPassStatusLogged(ctx, passID, "complete", output) {
 		s.releaseDevice(true)
 		return

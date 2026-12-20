@@ -302,3 +302,13 @@ func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
 
 	s.renderSetupSection(w, output.String(), "")
 }
+
+// markCarriageHome records that a Pass completed. axicli finishes every
+// Pass by walking the carriage back to the origin it started from (ADR-0004:
+// where the motors were last enabled/homed), so the tracked position is
+// (0, 0) again regardless of where the operator jogged it beforehand.
+func (s *Server) markCarriageHome() {
+	s.posMu.Lock()
+	s.carriageX, s.carriageY = 0, 0
+	s.posMu.Unlock()
+}
