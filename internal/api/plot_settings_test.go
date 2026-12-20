@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,4 +254,113 @@ func TestDryRunRejectsInvalidPlotSetting(t *testing.T) {
 	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", form)
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "Pen up delay is required")
+}
+
+// failFirstAxicliCall scripts s's axicli to fail its first call and succeed
+// afterwards, capturing every call's arguments in order.
+func failFirstAxicliCall(s *Server) (argsCh chan []string) {
+	argsCh = make(chan []string, 8)
+	var calls int32
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		argsCh <- args
+		if atomic.AddInt32(&calls, 1) == 1 {
+			return []byte("device not found"), errors.New("exit status 1")
+		}
+		return []byte("ok"), nil
+	}
+	return argsCh
+}
+
+func retryFromPrintPage(t *testing.T, s *Server, jobID int64, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/jobs/"+itoa(jobID)+"/retry", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Target", "print-job-"+itoa(jobID))
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestFailedPassShowsRetryInPrintPageCurrentJob(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	failFirstAxicliCall(s)
+
+	jobID := firstPrintJobID(t, submitJob(t, s, fileID, url.Values{}).Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	status := printStatus(t, s, jobID)
+	require.Contains(t, status, `hx-post="/jobs/`+itoa(jobID)+`/retry"`)
+	require.Contains(t, status, `hx-include="#plot-settings"`, "Retry sends the current Plot Settings")
+}
+
+func TestRetryFromPrintPageRunsWithAndRecordsSubmittedPlotSettings(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedFileAndPreset(t, s) // preset "fine-detail" holds the defaults
+	argsCh := failFirstAxicliCall(s)
+
+	form := plotSettingsValues()
+	form.Set("preset_id", itoa(presetID))
+	jobID := firstPrintJobID(t, submitJob(t, s, fileID, form).Body.String())
+	<-argsCh
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+	require.NotContains(t, printStatus(t, s, jobID), "(modified)")
+
+	form.Set("pen_pos_down", "35")
+	rr := retryFromPrintPage(t, s, jobID, form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(jobID)+`"`)
+
+	var args []string
+	select {
+	case args = <-argsCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry did not invoke axicli")
+	}
+	require.True(t, argPair(args, "--pen_pos_down", "35"), "retry runs with the submitted Plot Settings: %v", args)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+	status := printStatus(t, s, jobID)
+	require.Contains(t, status, "based on fine-detail (modified)")
+	require.Contains(t, status, "Pen down position 35")
+	require.Contains(t, jobsPage(t, s), "Pen down position 35")
+}
+
+func TestRetryRejectsInvalidPlotSetting(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	argsCh := failFirstAxicliCall(s)
+
+	jobID := firstPrintJobID(t, submitJob(t, s, fileID, url.Values{}).Body.String())
+	<-argsCh
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	form := plotSettingsValues()
+	form.Del("pen_pos_down")
+	rr := retryFromPrintPage(t, s, jobID, form)
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "Pen down position is required")
+	require.Contains(t, printStatus(t, s, jobID), "failed", "a rejected retry leaves the Pass failed")
+}
+
+func TestJobsPageHasNoRetryButton(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	failFirstAxicliCall(s)
+
+	jobID := firstPrintJobID(t, submitJob(t, s, fileID, url.Values{}).Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	require.NotContains(t, jobsPage(t, s), "/retry")
+	require.NotContains(t, jobRow(t, s, jobID), "Retry")
 }
