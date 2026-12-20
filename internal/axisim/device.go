@@ -41,6 +41,8 @@ var modes = map[string]modeHandler{
 	"cycle":   cycle,
 	"align":   align,
 	"manual":  manual,
+	"plot":    plot,
+	"layers":  plot,
 }
 
 // deviceCall runs one axicli-style call: parse, dispatch to the mode's

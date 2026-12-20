@@ -37,9 +37,11 @@ type State struct {
 	TruePosition Point `json:"true_position"`
 	// Origin is where the motors were last enabled (see Origin in
 	// CONTEXT.md).
-	Origin    Point        `json:"origin"`
-	Connected bool         `json:"connected"`
-	Calls     []callRecord `json:"calls"`
+	Origin    Point `json:"origin"`
+	Connected bool  `json:"connected"`
+	// Plot is the running plot, or nil when none is running.
+	Plot  *runningPlot `json:"plot"`
+	Calls []callRecord `json:"calls"`
 }
 
 // callRecord is one device call in the call log.

@@ -59,7 +59,13 @@ type simState struct {
 	TruePosition point  `json:"true_position"`
 	Origin       point  `json:"origin"`
 	Connected    bool   `json:"connected"`
-	Calls        []struct {
+	Plot         *struct {
+		PID        int    `json:"pid"`
+		File       string `json:"file"`
+		UnitsDone  int    `json:"units_done"`
+		UnitsTotal int    `json:"units_total"`
+	} `json:"plot"`
+	Calls []struct {
 		Argv     []string `json:"argv"`
 		Start    string   `json:"start"`
 		End      string   `json:"end"`
