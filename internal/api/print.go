@@ -305,13 +305,7 @@ func (s *Server) handleCreateJobForUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	settings, err := parsePlotSettingsForm(r)
-	if err != nil {
-		s.rerenderPrintSection(w, r, upload, err.Error())
-		return
-	}
-
-	source, userErr, err := s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	settings, source, userErr, err := s.submittedPlotSettings(r)
 	if err != nil {
 		s.logger.Error("load preset failed", "error", err)
 		writeError(w, http.StatusInternalServerError, err.Error())

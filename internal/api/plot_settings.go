@@ -190,6 +190,22 @@ func (s *Server) plotSettingsSourceFromForm(ctx context.Context, r *http.Request
 	return plotSettingsSource{PresetName: &preset.Name, Modified: preset.plotSettings != settings}, "", nil
 }
 
+// submittedPlotSettings reads the Plot Settings a Job action (create,
+// retry, advance) submitted, plus where they came from — the snapshot the
+// Pass will record (ADR-0018). userErr is a user-facing message (an
+// invalid Plot Setting or an unknown Preset); err is an internal failure.
+func (s *Server) submittedPlotSettings(r *http.Request) (settings plotSettings, source plotSettingsSource, userErr string, err error) {
+	settings, parseErr := parsePlotSettingsForm(r)
+	if parseErr != nil {
+		return plotSettings{}, plotSettingsSource{}, parseErr.Error(), nil
+	}
+	source, userErr, err = s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	if err != nil || userErr != "" {
+		return plotSettings{}, plotSettingsSource{}, userErr, err
+	}
+	return settings, source, "", nil
+}
+
 // plotSettingsSectionView is what the print page's Plot Settings section
 // (print_plot_settings) renders: the Presets to choose from, the chosen
 // Preset (zero when none), whether the inputs differ from it, and the

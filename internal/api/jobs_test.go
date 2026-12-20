@@ -343,7 +343,9 @@ func TestJobRetryRejectedWhenNotFailed(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 
 	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
-	require.Equal(t, http.StatusConflict, rr.Code)
+	require.Equal(t, http.StatusOK, rr.Code, "htmx only swaps a 2xx, so the rejection renders inside the status card")
+	require.Contains(t, rr.Body.String(), "only a failed job can be retried")
+	require.Equal(t, http.StatusConflict, postJob(t, s, jobID, "retry").Code, "a request not from the status card gets a plain error")
 }
 
 func TestJobSubmitRejectedWhileAlreadyPrinting(t *testing.T) {

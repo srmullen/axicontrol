@@ -347,9 +347,58 @@ func TestRetryRejectsInvalidPlotSetting(t *testing.T) {
 	form := plotSettingsValues()
 	form.Del("pen_pos_down")
 	rr := retryFromPrintPage(t, s, jobID, form)
-	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Equal(t, http.StatusOK, rr.Code, "htmx only swaps a 2xx, so the rejection renders inside the status card")
+	require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(jobID)+`"`)
 	require.Contains(t, rr.Body.String(), "Pen down position is required")
 	require.Contains(t, printStatus(t, s, jobID), "failed", "a rejected retry leaves the Pass failed")
+}
+
+// failedJob submits a whole-mode Job for a fresh Upload whose Pass fails,
+// and waits for it to land on failed.
+func failedJob(t *testing.T, s *Server) (fileID, jobID int64) {
+	t.Helper()
+	fileID, _ = seedFileAndPreset(t, s)
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("device not found"), errors.New("exit status 1")
+	}
+	jobID = firstPrintJobID(t, submitJob(t, s, fileID, url.Values{}).Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+	return fileID, jobID
+}
+
+func TestRetryRejectsUnknownPresetInsideStatusCard(t *testing.T) {
+	s := newTestServer(t)
+	_, jobID := failedJob(t, s)
+
+	form := plotSettingsValues()
+	form.Set("preset_id", "9999")
+	rr := retryFromPrintPage(t, s, jobID, form)
+	require.Equal(t, http.StatusOK, rr.Code, "htmx only swaps a 2xx, so the rejection renders inside the status card")
+	require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(jobID)+`"`)
+	require.Contains(t, rr.Body.String(), "preset not found")
+	require.Contains(t, printStatus(t, s, jobID), "failed")
+}
+
+func TestRetryWhileDeviceBusyRejectsInsideStatusCard(t *testing.T) {
+	s := newTestServer(t)
+	_, failedID := failedJob(t, s)
+
+	otherFileID, _ := seedFileAndPreset(t, s)
+	busyID := startInterruptiblePass(t, s, otherFileID)
+	defer func() {
+		postJob(t, s, busyID, "cancel")
+		require.Eventually(t, func() bool {
+			return strings.Contains(printStatus(t, s, busyID), "cancelled")
+		}, 2*time.Second, 10*time.Millisecond)
+	}()
+
+	rr := retryFromPrintPage(t, s, failedID, plotSettingsValues())
+	require.Equal(t, http.StatusOK, rr.Code, "htmx only swaps a 2xx, so the rejection renders inside the status card")
+	require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(failedID)+`"`)
+	require.Contains(t, rr.Body.String(), deviceBusyMessage)
+	require.Contains(t, printStatus(t, s, failedID), "failed")
 }
 
 func TestJobsPageHasNoRetryButton(t *testing.T) {

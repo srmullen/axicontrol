@@ -641,30 +641,25 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "failed" {
-		writeError(w, http.StatusConflict, "only a failed job can be retried")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "only a failed job can be retried")
 		return
 	}
 
 	// The retry runs with the print page's current Plot Settings, not the
 	// failed attempt's snapshot (ADR-0018).
-	settings, err := parsePlotSettingsForm(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	source, userErr, err := s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	settings, source, userErr, err := s.submittedPlotSettings(r)
 	if err != nil {
 		s.logger.Error("load preset for retry failed", "error", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if userErr != "" {
-		writeError(w, http.StatusBadRequest, userErr)
+		s.rejectJobAction(w, r, id, http.StatusBadRequest, userErr)
 		return
 	}
 
 	if !s.tryClaimDevice() {
-		writeError(w, http.StatusConflict, deviceBusyMessage)
+		s.rejectJobAction(w, r, id, http.StatusConflict, deviceBusyMessage)
 		return
 	}
 
@@ -722,12 +717,7 @@ func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	settings, err := parsePlotSettingsForm(r)
-	if err != nil {
-		s.rejectJobAction(w, r, id, http.StatusBadRequest, err.Error())
-		return
-	}
-	source, userErr, err := s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	settings, source, userErr, err := s.submittedPlotSettings(r)
 	if err != nil {
 		s.logger.Error("load preset for advance failed", "error", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
