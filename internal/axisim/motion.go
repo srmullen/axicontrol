@@ -1,3 +1,5 @@
+//go:build unix
+
 package axisim
 
 // Motors, moves and the Origin rule (see Origin in CONTEXT.md).

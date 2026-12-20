@@ -1,3 +1,5 @@
+//go:build unix
+
 // Command axisim is an axicli-compatible simulated AxiDraw: point
 // AXICONTROL_AXICLI_BIN at it to run axicontrol without hardware. All
 // behaviour lives in internal/axisim.

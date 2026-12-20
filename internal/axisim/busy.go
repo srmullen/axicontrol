@@ -1,10 +1,8 @@
+//go:build unix
+
 package axisim
 
-import (
-	"errors"
-	"fmt"
-	"syscall"
-)
+import "fmt"
 
 // claimDevice is the busy guard every device call passes before its
 // handler (previews never reach it; see call.touchesDevice). A running plot whose process is alive
@@ -23,13 +21,4 @@ func claimDevice(st *store) error {
 		s.endPlot()
 		return nil
 	})
-}
-
-// processAlive reports whether a process with this PID exists.
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }

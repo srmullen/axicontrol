@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package axisim simulates an AxiDraw behind an axicli-compatible command
 // line, so axicontrol can run end to end without hardware (see Axisim in
 // CONTEXT.md). Run is the whole program: cmd/axisim only wires the process
@@ -12,6 +14,9 @@
 //
 // Device state persists between invocations in a JSON state file (see
 // store), as it would on a powered device.
+//
+// axisim is Unix-only (every file is built with the unix constraint): the
+// state lock uses flock and stale-plot detection signals PIDs.
 package axisim
 
 import (

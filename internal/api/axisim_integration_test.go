@@ -1,3 +1,5 @@
+//go:build unix
+
 package api
 
 import (
@@ -9,7 +11,6 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +47,8 @@ type axisimDevice struct {
 	bin string
 }
 
-// buildAxisim builds cmd/axisim into a temp dir, skipping the test if the
-// build fails for environmental reasons (no go toolchain on PATH, etc.).
+// buildAxisim builds cmd/axisim into a temp dir. It skips the test only when
+// there's no go toolchain on PATH; a build failure fails the test.
 func buildAxisim(t *testing.T) string {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
@@ -55,13 +56,9 @@ func buildAxisim(t *testing.T) string {
 		t.Skipf("axisim integration: no go toolchain on PATH: %v", err)
 	}
 	bin := filepath.Join(t.TempDir(), "axisim")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
 	cmd := exec.Command(goBin, "build", "-o", bin, "github.com/srmullen/axicontrol/cmd/axisim")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("axisim integration: building axisim failed: %v\n%s", err, out)
-	}
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "axisim integration: building axisim failed:\n%s", out)
 	return bin
 }
 
@@ -84,11 +81,9 @@ func (d *axisimDevice) run(args ...string) (string, int) {
 	var out bytes.Buffer
 	cmd := exec.Command(d.bin, args...)
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
-	if err != nil {
-		if _, ok := err.(*exec.ExitError); !ok {
-			d.t.Fatalf("run axisim %v: %v", args, err)
-		}
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		require.ErrorAs(d.t, err, &exitErr, "run axisim %v", args)
 	}
 	return out.String(), cmd.ProcessState.ExitCode()
 }

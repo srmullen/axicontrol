@@ -1,3 +1,5 @@
+//go:build unix
+
 package axisim
 
 // Pen modes: the print page's Toggle, Cycle and Align.
