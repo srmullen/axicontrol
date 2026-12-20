@@ -13,9 +13,12 @@ type simCommand func(st *store, args []string, stdout io.Writer) error
 
 // simCommands maps each simulator command name to its handler.
 var simCommands = map[string]simCommand{
-	"state":     simState,
-	"reset":     simReset,
-	"hand-move": simHandMove,
+	"state":      simState,
+	"reset":      simReset,
+	"hand-move":  simHandMove,
+	"disconnect": simDisconnect,
+	"reconnect":  simReconnect,
+	"fail-next":  simFailNext,
 }
 
 // runSimCommand runs a simulator command (argv after "sim"). These control
