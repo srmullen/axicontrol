@@ -17,7 +17,8 @@ import (
 // selector's own visibility, and supplies the Layer <select>'s options and
 // the layers-pause status card's labels; not rendered as a list of its own
 // on the page), the Presets the Plot Settings section can start from, the
-// Plot Settings its inputs start with (the built-in defaults), its
+// Plot Settings its inputs start with (the built-in defaults), the Setup
+// section's tracked carriage position and motor state, its
 // currently in-progress Job if any, the AxiDraw's device-busy Job if it's a
 // *different* Upload's (axicontrol-device-busy-visibility — nil both when
 // the device is free and when the busy Job is this page's own, already
@@ -31,6 +32,7 @@ type printPageView struct {
 	Layers       []layerView
 	Presets      []presetView
 	PlotSettings plotSettings
+	Setup        setupView
 	Job          *printJobStatusView
 	BusyJob      *jobRowView
 	FormError    string
@@ -250,6 +252,7 @@ func (s *Server) loadPrintPageView(r *http.Request, upload uploadView, formErr s
 		Layers:       buildLayerViews(layers),
 		Presets:      presets,
 		PlotSettings: defaultPlotSettings(),
+		Setup:        s.currentSetupView("", ""),
 		Job:          jobView,
 		BusyJob:      busyJob,
 		FormError:    formErr,

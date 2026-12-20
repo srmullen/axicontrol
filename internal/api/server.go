@@ -14,7 +14,7 @@ import (
 )
 
 // deviceBusyMessage is shown whenever an action needing exclusive access to
-// the physical AxiDraw (a new Job, a retry, or a testing-panel jog command)
+// the physical AxiDraw (a new Job, a retry, or a print-page Setup action)
 // finds the device already claimed by another one (ADR-0001).
 const deviceBusyMessage = "a job is already printing; wait for it to finish"
 
@@ -59,7 +59,7 @@ type Server struct {
 
 	// posMu guards carriageX/carriageY/motorsDisabled: axicontrol's own
 	// best-effort, in-memory tracking of the AxiDraw carriage's position and
-	// XY motor power state (ADR-0004), used by the testing/jog panel.
+	// XY motor power state (ADR-0004), shown and used by the print page's Setup section.
 	// carriageX/Y are zeroed at process start and whenever walk_home or
 	// enable_xy succeeds (both are reference points the hardware gives);
 	// never persisted, so a pod restart loses tracking until the next home.
@@ -129,15 +129,14 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /events", s.handleEvents)
 
-	s.mux.HandleFunc("GET /testing", s.handleTestingPage)
-	s.mux.HandleFunc("POST /testing/sysinfo", s.handleTestSysinfo)
-	s.mux.HandleFunc("POST /testing/cycle", s.handleTestCycle)
-	s.mux.HandleFunc("POST /testing/toggle", s.handleTestToggle)
-	s.mux.HandleFunc("POST /testing/align", s.handleTestAlign)
-	s.mux.HandleFunc("POST /testing/disable-xy", s.handleTestDisableXY)
-	s.mux.HandleFunc("POST /testing/enable-xy", s.handleTestEnableXY)
-	s.mux.HandleFunc("POST /testing/walk-home", s.handleTestWalkHome)
-	s.mux.HandleFunc("POST /testing/move", s.handleTestMove)
+	s.mux.HandleFunc("POST /setup/sysinfo", s.handleSetupSysinfo)
+	s.mux.HandleFunc("POST /setup/cycle", s.handleSetupCycle)
+	s.mux.HandleFunc("POST /setup/toggle", s.handleSetupToggle)
+	s.mux.HandleFunc("POST /setup/align", s.handleSetupAlign)
+	s.mux.HandleFunc("POST /setup/disable-xy", s.handleSetupDisableXY)
+	s.mux.HandleFunc("POST /setup/enable-xy", s.handleSetupEnableXY)
+	s.mux.HandleFunc("POST /setup/walk-home", s.handleSetupWalkHome)
+	s.mux.HandleFunc("POST /setup/move", s.handleSetupMove)
 
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)

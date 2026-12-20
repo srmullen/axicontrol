@@ -13,10 +13,11 @@ type sysinfoResponse struct {
 }
 
 // sysinfoArgs builds the axicli invocation for a sysinfo query, shared with
-// the testing panel's "Check status" button (see handleTestSysinfo) so both
-// query the device exactly the same way.
-func sysinfoArgs(devicePath string) []string {
-	args := []string{"--mode", "sysinfo"}
+// the print page's Setup "Check status" button (see handleSetupSysinfo) so
+// both query the device the same way; Setup also passes its Plot Settings
+// option arguments as opts.
+func sysinfoArgs(devicePath string, opts ...string) []string {
+	args := append([]string{"--mode", "sysinfo"}, opts...)
 	if devicePath != "" {
 		args = append(args, "--port", devicePath)
 	}
