@@ -616,3 +616,83 @@ func TestSetupActionsAllowedWhileLayersJobAwaitsNextPass(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
 }
+
+func TestAdvanceRejectedWhileSetupActionRunning(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] != "--mode" {
+			t.Errorf("a Pass started while a Setup action was running: %v", args)
+			return []byte("layer plotted"), nil
+		}
+		close(started)
+		<-release
+		return []byte("ok"), nil
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- postSetup(t, s, "/setup/cycle", nil) }()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cycle never invoked axicli")
+	}
+
+	rr := postJob(t, s, jobID, "advance")
+	require.Equal(t, http.StatusConflict, rr.Code)
+	require.Contains(t, rr.Body.String(), setupRunningMessage)
+
+	close(release)
+	require.Contains(t, (<-done).Body.String(), "ok")
+	require.Contains(t, jobRow(t, s, jobID), "awaiting-next-pass")
+
+	// Once the Setup action finishes, Advance goes ahead.
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("layer plotted"), nil
+	}
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "advance").Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestSetupActionsRejectedOnceAdvanceStartsPass(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}
+	enableMotors(t, s)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "--mode" {
+			t.Errorf("a Setup action ran while a Pass was printing: %v", args)
+			return []byte("ok"), nil
+		}
+		close(started)
+		<-release
+		return []byte("layer plotted"), nil
+	}
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "advance").Code)
+	<-started
+
+	for _, path := range setupPaths {
+		rr := postSetup(t, s, path, nil)
+		require.Contains(t, rr.Body.String(), "already printing", path)
+	}
+	rr := postSetup(t, s, "/setup/move", url.Values{"x": {"1"}, "y": {"1"}})
+	require.Contains(t, rr.Body.String(), "already printing")
+
+	close(release)
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+}

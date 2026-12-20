@@ -28,15 +28,19 @@ func (s *Server) tryClaimDevice() bool {
 // (e.g. a double-clicked advance), and against starting a Pass while a
 // Setup action (allowed during the awaiting-next-pass gap) is still using
 // the device.
-func (s *Server) tryStartNextPass() bool {
+// It returns "" on success, or the reason it couldn't start.
+func (s *Server) tryStartNextPass() string {
 	s.printMu.Lock()
 	defer s.printMu.Unlock()
-	if s.passRunning || s.setupRunning {
-		return false
+	if s.setupRunning {
+		return setupRunningMessage
+	}
+	if s.passRunning {
+		return "this job's next pass is already starting"
 	}
 	s.passRunning = true
 	s.awaitingNextPass = false
-	return true
+	return ""
 }
 
 // tryStartSetup claims the device for one Setup action. Allowed when no Job

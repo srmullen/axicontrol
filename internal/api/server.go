@@ -18,6 +18,10 @@ import (
 // finds the device already claimed by another one (ADR-0001).
 const deviceBusyMessage = "a job is already printing; wait for it to finish"
 
+// setupRunningMessage is shown when Advance is clicked while a Setup action
+// (allowed between layers) is still using the device.
+const setupRunningMessage = "a Setup action is running; wait for it to finish"
+
 // Server is axicontrol's HTTP handler, wired to the device (via axicli), the
 // embedded SQLite datastore, and the uploaded-file store.
 type Server struct {

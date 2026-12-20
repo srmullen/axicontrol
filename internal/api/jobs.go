@@ -703,8 +703,8 @@ func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.tryStartNextPass() {
-		writeError(w, http.StatusConflict, "this job's next pass is already starting")
+	if reason := s.tryStartNextPass(); reason != "" {
+		writeError(w, http.StatusConflict, reason)
 		return
 	}
 
@@ -791,8 +791,8 @@ func (s *Server) handleResumeJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.tryStartNextPass() {
-		writeError(w, http.StatusConflict, "this job's pass is already starting")
+	if reason := s.tryStartNextPass(); reason != "" {
+		writeError(w, http.StatusConflict, reason)
 		return
 	}
 
