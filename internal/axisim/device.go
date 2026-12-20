@@ -66,11 +66,15 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 	_, _ = fmt.Fprintln(stdout, banner)
 	c, err := parseCall(args)
 	if err == nil {
-		handler, ok := modes[c.mode]
-		if !ok {
+		req := deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout}
+		// A call that doesn't touch the device (a preview) never reads or
+		// changes device state, so it skips every device check below too.
+		if !c.touchesDevice() {
+			err = preview(req)
+		} else if handler, ok := modes[c.mode]; !ok {
 			err = notSimulated("--mode %s", c.mode)
 		} else {
-			err = handler(deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout})
+			err = handler(req)
 		}
 	}
 	switch {
