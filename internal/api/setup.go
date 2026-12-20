@@ -10,14 +10,15 @@ import (
 // setupView is the print page's Setup section (the former Testing page): the
 // carriage position axicontrol has tracked in memory since the last home or
 // process start (ADR-0004), whether the XY motors are currently known to be
-// de-energized, plus the outcome of whichever Setup action was last
-// triggered.
+// de-energized, whether the last Pass left the position unknown, plus the
+// outcome of whichever Setup action was last triggered.
 type setupView struct {
-	CarriageX      float64
-	CarriageY      float64
-	MotorsDisabled bool
-	Output         string
-	Error          string
+	CarriageX       float64
+	CarriageY       float64
+	MotorsDisabled  bool
+	PositionUnknown bool
+	Output          string
+	Error           string
 }
 
 // motorsDisabledMessage explains why Move/Home were rejected: both assume
@@ -25,6 +26,12 @@ type setupView struct {
 // since the last home/enable (ADR-0004) — an assumption disable_xy/align
 // break.
 const motorsDisabledMessage = `motors are disabled — click "Enable motors" first`
+
+// positionUnknownMessage explains why Move was rejected after a Pass failed
+// or was cancelled: Move turns "go to (x, y)" into a relative walk from the
+// tracked position (ADR-0004), and that position stopped describing the
+// carriage the moment axicli was interrupted mid-plot.
+const positionUnknownMessage = `carriage position is unknown after the last Pass failed or was cancelled — click "Home" (or "Enable motors") first`
 
 // modeArgs builds a bare-mode axicli invocation (cycle/toggle/align — the
 // "utility" modes that take no file and no manual_cmd), run with opts (see
@@ -53,9 +60,9 @@ func manualCmdArgs(cmd, devicePath string, opts []string, extra ...string) []str
 func (s *Server) currentSetupView(output, errMsg string) setupView {
 	s.posMu.Lock()
 	x, y := s.carriageX, s.carriageY
-	disabled := s.motorsDisabled
+	disabled, unknown := s.motorsDisabled, s.positionUnknown
 	s.posMu.Unlock()
-	return setupView{CarriageX: x, CarriageY: y, MotorsDisabled: disabled, Output: output, Error: errMsg}
+	return setupView{CarriageX: x, CarriageY: y, MotorsDisabled: disabled, PositionUnknown: unknown, Output: output, Error: errMsg}
 }
 
 // renderSetupSection re-renders only the #setup-section fragment with the
@@ -78,6 +85,33 @@ func (s *Server) requireMotorsEnabled(w http.ResponseWriter) bool {
 		return false
 	}
 	return true
+}
+
+// requirePositionKnown reports whether Move may proceed: its relative walk
+// deltas are only meaningful from a tracked position that still describes
+// the carriage. Like requireMotorsEnabled it's checked before the device is
+// claimed, so a Move from a wrong position never reaches the hardware.
+func (s *Server) requirePositionKnown(w http.ResponseWriter) bool {
+	s.posMu.Lock()
+	unknown := s.positionUnknown
+	s.posMu.Unlock()
+	if unknown {
+		s.renderSetupSection(w, "", positionUnknownMessage)
+		return false
+	}
+	return true
+}
+
+// markPositionUnknown records that a Pass failed or was cancelled after
+// axicli had started moving the carriage. axicli treats wherever the
+// carriage is when a run starts as its origin and only walks back there on
+// a clean finish (ADR-0004), so an interrupted run leaves the carriage at
+// some point axicontrol can't know. Move stays blocked until walk_home or
+// enable_xy gives a known zero again.
+func (s *Server) markPositionUnknown() {
+	s.posMu.Lock()
+	s.positionUnknown = true
+	s.posMu.Unlock()
 }
 
 // setMotorsDisabled records axicontrol's best-effort view of XY motor power
@@ -202,6 +236,7 @@ func (s *Server) handleSetupEnableXY(w http.ResponseWriter, r *http.Request) {
 		func() {
 			s.posMu.Lock()
 			s.motorsDisabled = false
+			s.positionUnknown = false
 			s.carriageX, s.carriageY = 0, 0
 			s.posMu.Unlock()
 		},
@@ -219,6 +254,7 @@ func (s *Server) handleSetupWalkHome(w http.ResponseWriter, r *http.Request) {
 		func(opts []string) []string { return manualCmdArgs("walk_home", s.devicePath, opts) },
 		func() {
 			s.posMu.Lock()
+			s.positionUnknown = false
 			s.carriageX, s.carriageY = 0, 0
 			s.posMu.Unlock()
 		},
@@ -242,7 +278,7 @@ func formatDist(v float64) string {
 // not per axis, so a Job can't interleave a Pass between the walk_x and
 // walk_y calls.
 func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMotorsEnabled(w) {
+	if !s.requireMotorsEnabled(w) || !s.requirePositionKnown(w) {
 		return
 	}
 
@@ -302,4 +338,14 @@ func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.renderSetupSection(w, output.String(), "")
+}
+
+// markCarriageHome records that a Pass completed. axicli finishes every
+// Pass by walking the carriage back to the origin it started from (ADR-0004:
+// where the motors were last enabled/homed), so the tracked position is
+// (0, 0) again regardless of where the operator jogged it beforehand.
+func (s *Server) markCarriageHome() {
+	s.posMu.Lock()
+	s.carriageX, s.carriageY = 0, 0
+	s.posMu.Unlock()
 }

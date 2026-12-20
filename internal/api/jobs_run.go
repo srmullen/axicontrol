@@ -263,6 +263,11 @@ func (s *Server) executePass(passID int64) {
 		// subprocess was SIGINTed via requestInterrupt, so its non-nil
 		// error here reflects that request rather than a real problem.
 		_ = s.setPassStatusLogged(ctx, passID, reg.intent, "")
+		if reg.intent == "cancelled" {
+			// Interrupted mid-plot: the carriage stopped wherever axicli
+			// was (ADR-0004), so Move must wait for a Home.
+			s.markPositionUnknown()
+		}
 		if reg.intent == "paused" {
 			// Not terminal: the checkpoint just written is exactly what
 			// resume needs, and the device stays claimed by this Job.
@@ -277,6 +282,9 @@ func (s *Server) executePass(passID int64) {
 	if err != nil {
 		s.logger.Error("pass failed", "pass_id", passID, "error", err)
 		_ = s.setPassStatusLogged(ctx, passID, "failed", err.Error())
+		// axicli may have stopped anywhere mid-plot (ADR-0004), so the
+		// tracked position no longer describes the carriage.
+		s.markPositionUnknown()
 		s.deleteCheckpoint(passID)
 		// A failed Pass always ends the Job's claim on the device (matching
 		// whole-mode's existing retry-reclaims-it behavior); a mid-sequence
@@ -286,6 +294,10 @@ func (s *Server) executePass(passID int64) {
 		s.notify(ctx, newJobEvent("pass.failed", jobID, passID, "failed", err.Error()))
 		return
 	}
+
+	// The carriage is back home whether or not the status write below
+	// succeeds — it reflects the hardware, not the database.
+	s.markCarriageHome()
 
 	if !s.setPassStatusLogged(ctx, passID, "complete", output) {
 		s.releaseDevice(true)

@@ -94,7 +94,12 @@
   {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
   {{if .Output}}<pre>{{.Output}}</pre>{{end}}
   {{if .MotorsDisabled}}<p class="warning">Motors disabled &mdash; carriage can be moved by hand; position unknown until re-enabled.</p>{{end}}
+  {{if .PositionUnknown}}
+  <p class="warning">The last Pass failed or was cancelled, so the carriage could be anywhere &mdash; click Home (or Enable motors) before using Move.</p>
+  <p>Tracked carriage position: unknown</p>
+  {{else}}
   <p>Tracked carriage position: ({{.CarriageX}}, {{.CarriageY}}) in</p>
+  {{end}}
 
   <div class="inline">
     {{if .MotorsDisabled}}
