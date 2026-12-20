@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -52,15 +53,34 @@ func (v advanceWarningsView) NotAtHome() bool {
 	return v.PositionUnknown || v.CarriageX != 0 || v.CarriageY != 0
 }
 
+// trackedCarriage is one consistent snapshot of axicontrol's in-memory
+// carriage tracking (ADR-0004), read under posMu.
+type trackedCarriage struct {
+	X, Y            float64
+	MotorsDisabled  bool
+	PositionUnknown bool
+}
+
+func (s *Server) trackedCarriage() trackedCarriage {
+	s.posMu.Lock()
+	defer s.posMu.Unlock()
+	return trackedCarriage{
+		X:               s.carriageX,
+		Y:               s.carriageY,
+		MotorsDisabled:  s.motorsDisabled,
+		PositionUnknown: s.positionUnknown,
+	}
+}
+
 // currentAdvanceWarnings reads the tracked motor/position state into the
 // warnings shown next to Advance.
 func (s *Server) currentAdvanceWarnings() advanceWarningsView {
-	v := s.currentSetupView("", "")
+	c := s.trackedCarriage()
 	return advanceWarningsView{
-		MotorsDisabled:  v.MotorsDisabled,
-		PositionUnknown: v.PositionUnknown,
-		CarriageX:       v.CarriageX,
-		CarriageY:       v.CarriageY,
+		MotorsDisabled:  c.MotorsDisabled,
+		PositionUnknown: c.PositionUnknown,
+		CarriageX:       c.X,
+		CarriageY:       c.Y,
 	}
 }
 
@@ -101,11 +121,8 @@ func manualCmdArgs(cmd, devicePath string, opts []string, extra ...string) []str
 }
 
 func (s *Server) currentSetupView(output, errMsg string) setupView {
-	s.posMu.Lock()
-	x, y := s.carriageX, s.carriageY
-	disabled, unknown := s.motorsDisabled, s.positionUnknown
-	s.posMu.Unlock()
-	return setupView{CarriageX: x, CarriageY: y, MotorsDisabled: disabled, PositionUnknown: unknown, Output: output, Error: errMsg}
+	c := s.trackedCarriage()
+	return setupView{CarriageX: c.X, CarriageY: c.Y, MotorsDisabled: c.MotorsDisabled, PositionUnknown: c.PositionUnknown, Output: output, Error: errMsg}
 }
 
 // renderSetupSection re-renders only the #setup-section fragment with the
@@ -125,33 +142,27 @@ func (s *Server) renderSetupSection(w http.ResponseWriter, output, errMsg string
 	s.renderFragment(w, http.StatusOK, "print_setup", view)
 }
 
-// requireMotorsEnabled reports whether Move/Home may proceed. It's checked
-// before the device is claimed so a stale-position action never reaches the
-// hardware at all while the XY motors are known to be de-energized.
-func (s *Server) requireMotorsEnabled(w http.ResponseWriter) bool {
-	s.posMu.Lock()
-	disabled := s.motorsDisabled
-	s.posMu.Unlock()
-	if disabled {
-		s.renderSetupSection(w, "", motorsDisabledMessage)
-		return false
+// setupPrecondition reports why an action that walks the carriage
+// relative to its tracked position can't run right now ("" when it can).
+// Callers check it while holding the Setup claim (see runSetup), so a
+// concurrent Setup action can't change the motor or position state between
+// the check and the axicli call. Home needs the motors enabled; Move also
+// needs a known position.
+//   - Motors disabled: the carriage may have been moved by hand since the
+//     last home/enable, so the tracked position no longer describes it
+//     (ADR-0004) — an assumption disable_xy/align break.
+//   - Position unknown: Move turns "go to (x, y)" into a relative walk from
+//     the tracked position, which stopped describing the carriage the
+//     moment a Pass was interrupted mid-plot.
+func (s *Server) setupPrecondition(needKnownPosition bool) string {
+	c := s.trackedCarriage()
+	if c.MotorsDisabled {
+		return motorsDisabledMessage
 	}
-	return true
-}
-
-// requirePositionKnown reports whether Move may proceed: its relative walk
-// deltas are only meaningful from a tracked position that still describes
-// the carriage. Like requireMotorsEnabled it's checked before the device is
-// claimed, so a Move from a wrong position never reaches the hardware.
-func (s *Server) requirePositionKnown(w http.ResponseWriter) bool {
-	s.posMu.Lock()
-	unknown := s.positionUnknown
-	s.posMu.Unlock()
-	if unknown {
-		s.renderSetupSection(w, "", positionUnknownMessage)
-		return false
+	if needKnownPosition && c.PositionUnknown {
+		return positionUnknownMessage
 	}
-	return true
+	return ""
 }
 
 // markPositionUnknown records that a Pass failed or was cancelled after
@@ -199,107 +210,124 @@ func (s *Server) setupOptions(w http.ResponseWriter, r *http.Request) (opts []st
 	return axicliOptionArgs(device, settings), true
 }
 
-// runSetupAction claims the device for the duration of a single Setup
-// command and shells args through axicli. It holds a Setup claim
-// (tryStartSetup/finishSetup) for the whole command rather than merely
+// setupAction is one Setup action: run shells its axicli command(s) with
+// the submitted Plot Settings' option arguments, and returns the output to
+// show. walksCarriage marks actions that walk relative to the tracked
+// position (Home, Move), which setupPrecondition guards; needKnownPosition
+// additionally requires a known position (Move). after, if non-nil,
+// records a successful action's effect on tracked state.
+type setupAction struct {
+	walksCarriage     bool
+	needKnownPosition bool
+	run               func(ctx context.Context, opts []string) (output string, err error)
+	after             func()
+}
+
+// runSetup serves one Setup action. It holds a Setup claim
+// (tryStartSetup/finishSetup) for the whole action rather than merely
 // peeking at the device state — exactly one physical AxiDraw exists
 // (ADR-0001), so a Setup command and a Pass's own axicli subprocess must
 // never run concurrently, not just never be allowed to *start*
 // concurrently. A Job waiting for its next layer keeps its claim
-// throughout. ok reports whether the caller should go on to do anything
-// else (e.g. update tracked position); when false, this has already
-// written the HTTP response.
-func (s *Server) runSetupAction(w http.ResponseWriter, r *http.Request, args []string) (output string, ok bool) {
+// throughout. The motor/position precondition is checked only once the
+// claim is held, so no other Setup action can change that state between
+// the check and the command.
+func (s *Server) runSetup(w http.ResponseWriter, r *http.Request, a setupAction) {
+	opts, ok := s.setupOptions(w, r)
+	if !ok {
+		return
+	}
 	if !s.tryStartSetup() {
 		s.renderSetupSection(w, "", deviceBusyMessage)
-		return "", false
+		return
 	}
 	defer s.finishSetup()
 
-	out, err := s.runAxicli(r.Context(), args...)
+	if a.walksCarriage {
+		if msg := s.setupPrecondition(a.needKnownPosition); msg != "" {
+			s.renderSetupSection(w, "", msg)
+			return
+		}
+	}
+
+	out, err := a.run(r.Context(), opts)
 	if err != nil {
-		s.logger.Error("axicli setup action failed", "args", args, "error", err, "output", string(out))
-		s.renderSetupSection(w, string(out), err.Error())
-		return string(out), false
-	}
-	return string(out), true
-}
-
-// handleSetupSimple serves the Setup actions that need nothing beyond
-// running one axicli command with the submitted Plot Settings: build makes
-// the command from the option arguments, and after (if non-nil) records
-// the action's effect on tracked state once axicli succeeds.
-func (s *Server) handleSetupSimple(build func(opts []string) []string, after func()) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		opts, ok := s.setupOptions(w, r)
-		if !ok {
-			return
-		}
-		out, ok := s.runSetupAction(w, r, build(opts))
-		if !ok {
-			return
-		}
-		if after != nil {
-			after()
-		}
-		s.renderSetupSection(w, out, "")
-	}
-}
-
-func (s *Server) handleSetupSysinfo(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(func(opts []string) []string { return sysinfoArgs(s.devicePath, opts...) }, nil)(w, r)
-}
-
-func (s *Server) handleSetupCycle(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(func(opts []string) []string { return modeArgs("cycle", s.devicePath, opts) }, nil)(w, r)
-}
-
-func (s *Server) handleSetupToggle(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(func(opts []string) []string { return modeArgs("toggle", s.devicePath, opts) }, nil)(w, r)
-}
-
-// handleSetupAlign raises the pen and de-energizes the XY motors (the same
-// motors-off state disable_xy produces), so a successful align must leave
-// Move/Home guarded exactly like an explicit Disable would.
-func (s *Server) handleSetupAlign(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(
-		func(opts []string) []string { return modeArgs("align", s.devicePath, opts) },
-		func() { s.setMotorsDisabled(true) },
-	)(w, r)
-}
-
-// handleSetupDisableXY de-energizes the XY motors so the carriage can be
-// moved by hand (e.g. prior to loading a pen). It doesn't change tracked
-// position itself, but everything tracked position assumed becomes stale
-// the moment the carriage is moved by hand — see requireMotorsEnabled.
-func (s *Server) handleSetupDisableXY(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(
-		func(opts []string) []string { return manualCmdArgs("disable_xy", s.devicePath, opts) },
-		func() { s.setMotorsDisabled(true) },
-	)(w, r)
-}
-
-// handleSetupEnableXY re-energizes the XY motors. Per ADR-0004, "motors
-// enabled" is a reference point the hardware gives just like walk_home, so a
-// successful enable zeroes tracked position the same way.
-func (s *Server) handleSetupEnableXY(w http.ResponseWriter, r *http.Request) {
-	s.handleSetupSimple(
-		func(opts []string) []string { return manualCmdArgs("enable_xy", s.devicePath, opts) },
-		func() { s.setCarriageAtHome(true) },
-	)(w, r)
-}
-
-// handleSetupWalkHome walks the carriage back to wherever the motors were
-// last enabled and, on success, zeros axicontrol's own tracked position to
-// match — the one reliable reference point the hardware gives (ADR-0004).
-func (s *Server) handleSetupWalkHome(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMotorsEnabled(w) {
+		s.logger.Error("axicli setup action failed", "error", err, "output", out)
+		s.renderSetupSection(w, out, err.Error())
 		return
 	}
-	s.handleSetupSimple(
-		func(opts []string) []string { return manualCmdArgs("walk_home", s.devicePath, opts) },
-		func() { s.setCarriageAtHome(false) },
-	)(w, r)
+	if a.after != nil {
+		a.after()
+	}
+	s.renderSetupSection(w, out, "")
+}
+
+// setupHandler serves a Setup action that needs nothing from the request
+// beyond the Plot Settings.
+func (s *Server) setupHandler(a setupAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.runSetup(w, r, a) }
+}
+
+// axicliCommand runs one axicli command built from opts.
+func (s *Server) axicliCommand(build func(opts []string) []string) func(context.Context, []string) (string, error) {
+	return func(ctx context.Context, opts []string) (string, error) {
+		out, err := s.runAxicli(ctx, build(opts)...)
+		return string(out), err
+	}
+}
+
+func (s *Server) setupSysinfo() setupAction {
+	return setupAction{run: s.axicliCommand(func(opts []string) []string { return sysinfoArgs(s.devicePath, opts...) })}
+}
+
+func (s *Server) setupCycle() setupAction {
+	return setupAction{run: s.axicliCommand(func(opts []string) []string { return modeArgs("cycle", s.devicePath, opts) })}
+}
+
+func (s *Server) setupToggle() setupAction {
+	return setupAction{run: s.axicliCommand(func(opts []string) []string { return modeArgs("toggle", s.devicePath, opts) })}
+}
+
+// setupAlign raises the pen and de-energizes the XY motors (the same
+// motors-off state disable_xy produces), so a successful align must leave
+// Move/Home guarded exactly like an explicit Disable would.
+func (s *Server) setupAlign() setupAction {
+	return setupAction{
+		run:   s.axicliCommand(func(opts []string) []string { return modeArgs("align", s.devicePath, opts) }),
+		after: func() { s.setMotorsDisabled(true) },
+	}
+}
+
+// setupDisableXY de-energizes the XY motors so the carriage can be moved by
+// hand (e.g. prior to loading a pen). It doesn't change tracked position
+// itself, but everything tracked position assumed becomes stale the moment
+// the carriage is moved by hand — see setupPrecondition.
+func (s *Server) setupDisableXY() setupAction {
+	return setupAction{
+		run:   s.axicliCommand(func(opts []string) []string { return manualCmdArgs("disable_xy", s.devicePath, opts) }),
+		after: func() { s.setMotorsDisabled(true) },
+	}
+}
+
+// setupEnableXY re-energizes the XY motors. Per ADR-0004, "motors enabled"
+// is a reference point the hardware gives just like walk_home, so a
+// successful enable zeroes tracked position the same way.
+func (s *Server) setupEnableXY() setupAction {
+	return setupAction{
+		run:   s.axicliCommand(func(opts []string) []string { return manualCmdArgs("enable_xy", s.devicePath, opts) }),
+		after: func() { s.setCarriageAtHome(true) },
+	}
+}
+
+// setupWalkHome walks the carriage back to wherever the motors were last
+// enabled and, on success, zeros axicontrol's own tracked position to
+// match — the one reliable reference point the hardware gives (ADR-0004).
+func (s *Server) setupWalkHome() setupAction {
+	return setupAction{
+		walksCarriage: true,
+		run:           s.axicliCommand(func(opts []string) []string { return manualCmdArgs("walk_home", s.devicePath, opts) }),
+		after:         func() { s.setCarriageAtHome(false) },
+	}
 }
 
 // formatDist formats a --dist value the way axicli expects: a plain decimal,
@@ -315,19 +343,10 @@ func formatDist(v float64) string {
 // axis only moves (and only updates tracked position) if its delta is
 // nonzero, and a failure on either axis stops before touching the other so
 // tracked position never claims a move that didn't actually happen. The
-// device is claimed for the whole two-axis sequence (see runSetupAction),
-// not per axis, so a Job can't interleave a Pass between the walk_x and
-// walk_y calls.
+// device is claimed for the whole two-axis sequence (see runSetup), not per
+// axis, so a Job can't interleave a Pass between the walk_x and walk_y
+// calls.
 func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMotorsEnabled(w) || !s.requirePositionKnown(w) {
-		return
-	}
-
-	opts, ok := s.setupOptions(w, r)
-	if !ok {
-		return
-	}
-
 	x, err := strconv.ParseFloat(r.FormValue("x"), 64)
 	if err != nil {
 		s.renderSetupSection(w, "", "x must be a number")
@@ -339,46 +358,36 @@ func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.tryStartSetup() {
-		s.renderSetupSection(w, "", deviceBusyMessage)
-		return
-	}
-	defer s.finishSetup()
-
-	s.posMu.Lock()
-	deltaX := x - s.carriageX
-	deltaY := y - s.carriageY
-	s.posMu.Unlock()
-
-	var output strings.Builder
-
-	if deltaX != 0 {
-		out, err := s.runAxicli(r.Context(), manualCmdArgs("walk_x", s.devicePath, opts, "--dist", formatDist(deltaX))...)
-		output.Write(out)
-		if err != nil {
-			s.logger.Error("axicli walk_x failed", "error", err, "output", string(out))
-			s.renderSetupSection(w, output.String(), fmt.Sprintf("move failed: %v", err))
-			return
-		}
-		s.posMu.Lock()
-		s.carriageX = x
-		s.posMu.Unlock()
-	}
-
-	if deltaY != 0 {
-		out, err := s.runAxicli(r.Context(), manualCmdArgs("walk_y", s.devicePath, opts, "--dist", formatDist(deltaY))...)
-		output.Write(out)
-		if err != nil {
-			s.logger.Error("axicli walk_y failed", "error", err, "output", string(out))
-			s.renderSetupSection(w, output.String(), fmt.Sprintf("move failed: %v", err))
-			return
-		}
-		s.posMu.Lock()
-		s.carriageY = y
-		s.posMu.Unlock()
-	}
-
-	s.renderSetupSection(w, output.String(), "")
+	s.runSetup(w, r, setupAction{
+		walksCarriage:     true,
+		needKnownPosition: true,
+		run: func(ctx context.Context, opts []string) (string, error) {
+			from := s.trackedCarriage()
+			var output strings.Builder
+			for _, axis := range []struct {
+				cmd      string
+				from, to float64
+				set      func(float64)
+			}{
+				{"walk_x", from.X, x, func(v float64) { s.carriageX = v }},
+				{"walk_y", from.Y, y, func(v float64) { s.carriageY = v }},
+			} {
+				delta := axis.to - axis.from
+				if delta == 0 {
+					continue
+				}
+				out, err := s.runAxicli(ctx, manualCmdArgs(axis.cmd, s.devicePath, opts, "--dist", formatDist(delta))...)
+				output.Write(out)
+				if err != nil {
+					return output.String(), fmt.Errorf("move failed: %v", err)
+				}
+				s.posMu.Lock()
+				axis.set(axis.to)
+				s.posMu.Unlock()
+			}
+			return output.String(), nil
+		},
+	})
 }
 
 // setCarriageAtHome records that the carriage is at a known zero again —

@@ -148,13 +148,13 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /events", s.handleEvents)
 
-	s.mux.HandleFunc("POST /setup/sysinfo", s.handleSetupSysinfo)
-	s.mux.HandleFunc("POST /setup/cycle", s.handleSetupCycle)
-	s.mux.HandleFunc("POST /setup/toggle", s.handleSetupToggle)
-	s.mux.HandleFunc("POST /setup/align", s.handleSetupAlign)
-	s.mux.HandleFunc("POST /setup/disable-xy", s.handleSetupDisableXY)
-	s.mux.HandleFunc("POST /setup/enable-xy", s.handleSetupEnableXY)
-	s.mux.HandleFunc("POST /setup/walk-home", s.handleSetupWalkHome)
+	s.mux.HandleFunc("POST /setup/sysinfo", s.setupHandler(s.setupSysinfo()))
+	s.mux.HandleFunc("POST /setup/cycle", s.setupHandler(s.setupCycle()))
+	s.mux.HandleFunc("POST /setup/toggle", s.setupHandler(s.setupToggle()))
+	s.mux.HandleFunc("POST /setup/align", s.setupHandler(s.setupAlign()))
+	s.mux.HandleFunc("POST /setup/disable-xy", s.setupHandler(s.setupDisableXY()))
+	s.mux.HandleFunc("POST /setup/enable-xy", s.setupHandler(s.setupEnableXY()))
+	s.mux.HandleFunc("POST /setup/walk-home", s.setupHandler(s.setupWalkHome()))
 	s.mux.HandleFunc("POST /setup/move", s.handleSetupMove)
 
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))

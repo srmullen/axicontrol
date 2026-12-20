@@ -704,8 +704,9 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 //     operator put it there; a tracked position other than (0, 0) is shown
 //     as a warning next to the button instead (see advanceWarningsView).
 //
-// Every check runs before tryStartNextPass so a rejected Advance never
-// leaves the Job marked as starting its Pass.
+// The motors check runs after tryStartNextPass, so it can't race a Setup
+// Disable; a rejection there hands the claim back to awaiting-next-pass,
+// so a rejected Advance never leaves the Job marked as starting its Pass.
 func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 	id, pass, jobStatus, ok := s.loadJobActionTarget(w, r)
 	if !ok {
@@ -728,13 +729,17 @@ func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.currentSetupView("", "").MotorsDisabled {
-		s.rejectJobAction(w, r, id, http.StatusConflict, advanceMotorsDisabledMessage)
+	if reason := s.tryStartNextPass(); reason != "" {
+		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
 		return
 	}
 
-	if reason := s.tryStartNextPass(); reason != "" {
-		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
+	// Checked only once the Pass is claimed: from here no Setup action can
+	// start (tryStartSetup refuses while a Pass runs), so a Disable can't
+	// slip in between this check and the Pass starting.
+	if s.trackedCarriage().MotorsDisabled {
+		s.releaseDeviceAwaitingNextPass()
+		s.rejectJobAction(w, r, id, http.StatusConflict, advanceMotorsDisabledMessage)
 		return
 	}
 

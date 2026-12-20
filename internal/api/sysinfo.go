@@ -13,7 +13,7 @@ type sysinfoResponse struct {
 }
 
 // sysinfoArgs builds the axicli invocation for a sysinfo query, shared with
-// the print page's Setup "Check status" button (see handleSetupSysinfo) so
+// the print page's Setup "Check status" button (see setupSysinfo) so
 // both query the device the same way; Setup also passes its Plot Settings
 // option arguments as opts.
 func sysinfoArgs(devicePath string, opts ...string) []string {
