@@ -11,7 +11,7 @@
     <thead>
       <tr>
         <th>File</th>
-        <th>Preset</th>
+        <th>Plot Settings</th>
         <th>Pass</th>
         <th>Status</th>
         <th>Submitted</th>
@@ -28,7 +28,7 @@
 {{define "job_row"}}
 <tr id="job-{{.ID}}"{{if .OOB}} hx-swap-oob="true"{{end}}{{if .Polling}} hx-get="/jobs/{{.ID}}/row" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
   <td>{{.Filename}}</td>
-  <td>{{.PresetName}}</td>
+  <td>{{template "plot_settings_summary" .}}</td>
   <td>{{.PassNumber}}/{{.PassCount}}</td>
   <td>
     {{.Status}}

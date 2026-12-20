@@ -9,25 +9,17 @@ import (
 	"strings"
 )
 
-// presetView is a Preset's plot-affecting values, plus per-request UI state
-// (an inline error from the last create/update attempt). It doubles as the
-// shape used to render both a read-only table row and an editable form,
-// since the two differ only in which template consumes it.
+// presetView is a Preset — a named, saved set of Plot Settings — plus
+// per-request UI state (an inline error from the last create/update
+// attempt). It doubles as the shape used to render both a read-only table
+// row and an editable form, since the two differ only in which template
+// consumes it.
 type presetView struct {
-	ID           int64
-	Name         string
-	Description  string
-	SpeedPendown int
-	SpeedPenup   int
-	Accel        int
-	PenPosDown   int
-	PenPosUp     int
-	PenRateLower int
-	PenRateRaise int
-	PenDelayDown int
-	PenDelayUp   int
-	ConstSpeed   bool
-	Error        string
+	ID          int64
+	Name        string
+	Description string
+	plotSettings
+	Error string
 }
 
 type presetsSectionView struct {
@@ -36,15 +28,7 @@ type presetsSectionView struct {
 }
 
 func newPresetFormDefaults() presetView {
-	return presetView{
-		SpeedPendown: 25,
-		SpeedPenup:   75,
-		Accel:        75,
-		PenPosDown:   40,
-		PenPosUp:     60,
-		PenRateLower: 50,
-		PenRateRaise: 50,
-	}
+	return presetView{plotSettings: defaultPlotSettings()}
 }
 
 const presetColumns = `id, name, description, speed_pendown, speed_penup, accel,
@@ -82,38 +66,22 @@ func (s *Server) loadPreset(ctx context.Context, id int64) (presetView, error) {
 	return scanPreset(row)
 }
 
-// parsePresetForm reads the plot-affecting fields out of an already-parsed
-// request form. On a bad integer field, it still returns as much of the form
-// as parsed successfully so the caller can re-render with the user's input
-// intact alongside the error.
+// parsePresetForm reads a Preset's name, description and Plot Settings out
+// of an already-parsed request form. On a bad field, it still returns as
+// much of the form as parsed successfully so the caller can re-render with
+// the user's input intact alongside the error. Unlike the print page, the
+// Preset form's const_speed is a checkbox: absent means off.
 func parsePresetForm(r *http.Request) (presetView, error) {
+	settings, errs := parsePlotSettingsInts(r)
+	settings.ConstSpeed = r.FormValue("const_speed") != ""
 	v := presetView{
-		Name:        r.FormValue("name"),
-		Description: r.FormValue("description"),
-		ConstSpeed:  r.FormValue("const_speed") != "",
+		Name:         r.FormValue("name"),
+		Description:  r.FormValue("description"),
+		plotSettings: settings,
 	}
 
-	fields := []struct {
-		name string
-		dst  *int
-	}{
-		{"speed_pendown", &v.SpeedPendown},
-		{"speed_penup", &v.SpeedPenup},
-		{"accel", &v.Accel},
-		{"pen_pos_down", &v.PenPosDown},
-		{"pen_pos_up", &v.PenPosUp},
-		{"pen_rate_lower", &v.PenRateLower},
-		{"pen_rate_raise", &v.PenRateRaise},
-		{"pen_delay_down", &v.PenDelayDown},
-		{"pen_delay_up", &v.PenDelayUp},
-	}
-
-	for _, f := range fields {
-		n, err := strconv.Atoi(r.FormValue(f.name))
-		if err != nil {
-			return v, errors.New(f.name + " must be an integer")
-		}
-		*f.dst = n
+	if len(errs) > 0 {
+		return v, errors.New(strings.Join(errs, "; "))
 	}
 
 	if v.Name == "" {

@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
 	"strconv"
 )
@@ -182,16 +180,16 @@ func (s *Server) tryCancelIfNotRunning(ctx context.Context, passID int64) (bool,
 func (s *Server) executePass(passID int64) {
 	ctx := context.Background()
 
-	var jobID, fileID, presetID int64
-	var overridesJSON, priorStatus string
-	var layerNumber sql.NullInt64
-	row := s.db.QueryRowContext(ctx, `SELECT p.job_id, j.file_id, p.preset_id, p.overrides, p.layer_number, p.status
+	var jobID, fileID int64
+	row := s.db.QueryRowContext(ctx, `SELECT p.job_id, j.file_id, `+passSummaryColumns+`
 		FROM passes p JOIN jobs j ON j.id = p.job_id WHERE p.id = ?`, passID)
-	if err := row.Scan(&jobID, &fileID, &presetID, &overridesJSON, &layerNumber, &priorStatus); err != nil {
+	pass, err := scanPassSummary(row, &jobID, &fileID)
+	if err != nil {
 		s.logger.Error("load pass for execution failed", "pass_id", passID, "error", err)
 		s.releaseDevice(true)
 		return
 	}
+	priorStatus := pass.Status
 	resume := priorStatus == "paused"
 
 	started, err := s.tryStartPassRun(ctx, passID, priorStatus)
@@ -209,20 +207,13 @@ func (s *Server) executePass(passID int64) {
 		return
 	}
 
-	var layerNumberPtr *int
-	if layerNumber.Valid {
-		n := int(layerNumber.Int64)
-		layerNumberPtr = &n
-	}
-
 	runCtx, reg := s.beginRun(passID)
 	output, err := s.runPass(runCtx, passRun{
-		passID:        passID,
-		fileID:        fileID,
-		presetID:      presetID,
-		overridesJSON: overridesJSON,
-		layerNumber:   layerNumberPtr,
-		resume:        resume,
+		passID:      passID,
+		fileID:      fileID,
+		settings:    pass.Settings,
+		layerNumber: pass.LayerNumber,
+		resume:      resume,
 	})
 	s.endRun(reg)
 
@@ -301,53 +292,30 @@ func (s *Server) loadJobStatus(ctx context.Context, jobID int64) (string, error)
 }
 
 // passRun identifies one Pass execution: either a fresh run (resume false)
-// against fileID's source SVG, using presetID/overridesJSON/layerNumber to
-// build its config and mode; or a resume (resume true) of passID's own
-// checkpoint file via res_plot, which only needs presetID/overridesJSON
-// (fileID and layerNumber are unused — the checkpoint already encodes
-// which file and which layer(s) were in progress).
+// against fileID's source SVG, using settings (the Pass's recorded Plot
+// Settings snapshot, ADR-0018) and layerNumber to build its options and
+// mode; or a resume (resume true) of passID's own checkpoint file via
+// res_plot, which only needs settings (fileID and layerNumber are unused —
+// the checkpoint already encodes which file and which layer(s) were in
+// progress).
 type passRun struct {
-	passID        int64
-	fileID        int64
-	presetID      int64
-	overridesJSON string
-	layerNumber   *int
-	resume        bool
+	passID      int64
+	fileID      int64
+	settings    plotSettings
+	layerNumber *int
+	resume      bool
 }
 
-// resolvePlotConfig resolves a Preset + the singleton Device Config + a set
-// of overrides into the single plot-affecting config axicli needs (ADR-0003)
-// — shared by a real Pass run (runPass) and a dry-run preview (handleDryRun)
-// so both go through the exact same resolution.
-func (s *Server) resolvePlotConfig(ctx context.Context, presetID int64, ov overrides) (presetView, deviceConfigView, error) {
-	preset, err := s.loadPreset(ctx, presetID)
-	if err != nil {
-		return presetView{}, deviceConfigView{}, fmt.Errorf("load preset: %w", err)
-	}
-
+// runPass invokes axicli with the Pass's recorded Plot Settings plus the
+// singleton Device Config, returning its combined output on success or an
+// error wrapping that output on failure. Either a fresh or a resumed run
+// writes its progress to the same checkpoint key (ADR-0008), via -o, so a
+// pause always has somewhere to write to — including a resumed run's own
+// subsequent pause.
+func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
 	device, err := s.loadDeviceConfig(ctx)
 	if err != nil {
-		return presetView{}, deviceConfigView{}, fmt.Errorf("load device config: %w", err)
-	}
-
-	return ov.apply(preset), device, nil
-}
-
-// runPass resolves Device Config + Preset + Pass-level overrides into a
-// single config (ADR-0003) and invokes axicli, returning its combined
-// output on success or an error wrapping that output on failure. Either a
-// fresh or a resumed run writes its progress to the same checkpoint key
-// (ADR-0008), via -o, so a pause always has somewhere to write to —
-// including a resumed run's own subsequent pause.
-func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
-	var ov overrides
-	if err := json.Unmarshal([]byte(run.overridesJSON), &ov); err != nil {
-		return "", fmt.Errorf("parse overrides: %w", err)
-	}
-
-	resolved, device, err := s.resolvePlotConfig(ctx, run.presetID, ov)
-	if err != nil {
-		return "", err
+		return "", fmt.Errorf("load device config: %w", err)
 	}
 
 	target := axicliTarget{resume: run.resume}
@@ -376,7 +344,7 @@ func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
 	}
 	defer checkpointCleanup()
 
-	args := buildAxicliArgs(target, checkpointPath, resolved, device, s.devicePath)
+	args := buildAxicliArgs(target, checkpointPath, run.settings, device, s.devicePath)
 	out, err := s.runAxicli(ctx, args...)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", string(out), err)
@@ -395,12 +363,12 @@ type axicliTarget struct {
 	resume      bool
 }
 
-// buildAxicliArgs builds the axicli command line for target, given a
-// fully-resolved plot config (Preset + overrides already applied) and the
-// singleton Device Config. checkpointPath is passed via -o (ADR-0008) unless
+// buildAxicliArgs builds the axicli command line for target, given the Plot
+// Settings to run with and the singleton Device Config (see
+// axicliOptionArgs). checkpointPath is passed via -o (ADR-0008) unless
 // empty, which a dry-run preview passes deliberately — it never writes an
 // output file. See https://axidraw.com/doc/cli_api/ for the flag reference.
-func buildAxicliArgs(target axicliTarget, checkpointPath string, cfg presetView, device deviceConfigView, devicePath string) []string {
+func buildAxicliArgs(target axicliTarget, checkpointPath string, settings plotSettings, device deviceConfigView, devicePath string) []string {
 	args := []string{target.filePath}
 	switch {
 	case target.resume:
@@ -410,22 +378,7 @@ func buildAxicliArgs(target axicliTarget, checkpointPath string, cfg presetView,
 	default:
 		args = append(args, "--mode", "plot")
 	}
-	args = append(args,
-		"--speed_pendown", strconv.Itoa(cfg.SpeedPendown),
-		"--speed_penup", strconv.Itoa(cfg.SpeedPenup),
-		"--accel", strconv.Itoa(cfg.Accel),
-		"--pen_pos_down", strconv.Itoa(cfg.PenPosDown),
-		"--pen_pos_up", strconv.Itoa(cfg.PenPosUp),
-		"--pen_rate_lower", strconv.Itoa(cfg.PenRateLower),
-		"--pen_rate_raise", strconv.Itoa(cfg.PenRateRaise),
-		"--pen_delay_down", strconv.Itoa(cfg.PenDelayDown),
-		"--pen_delay_up", strconv.Itoa(cfg.PenDelayUp),
-		"--model", strconv.Itoa(device.Model),
-		"--penlift", strconv.Itoa(device.Penlift),
-	)
-	if cfg.ConstSpeed {
-		args = append(args, "--const_speed")
-	}
+	args = append(args, axicliOptionArgs(device, settings)...)
 	if devicePath != "" {
 		args = append(args, "--port", devicePath)
 	}

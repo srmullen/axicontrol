@@ -17,10 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func basePreset() presetView {
-	return presetView{
-		ID:           7,
-		Name:         "fine-detail",
+func baseSettings() plotSettings {
+	return plotSettings{
 		SpeedPendown: 25,
 		SpeedPenup:   75,
 		Accel:        75,
@@ -34,91 +32,8 @@ func basePreset() presetView {
 	}
 }
 
-func TestOverridesApplyLeavesBaseUnchangedWhenEmpty(t *testing.T) {
-	base := basePreset()
-	var ov overrides
-
-	resolved := ov.apply(base)
-
-	require.Equal(t, base, resolved)
-}
-
-func TestOverridesApplyOverridesOnlyProvidedFields(t *testing.T) {
-	base := basePreset()
-	speed := 10
-	ov := overrides{SpeedPendown: &speed}
-
-	resolved := ov.apply(base)
-
-	require.Equal(t, 10, resolved.SpeedPendown)
-	require.Equal(t, base.SpeedPenup, resolved.SpeedPenup, "unrelated fields must be untouched")
-	require.Equal(t, base.Accel, resolved.Accel)
-}
-
-func TestOverridesApplyConstSpeedOverride(t *testing.T) {
-	base := basePreset()
-	require.False(t, base.ConstSpeed)
-	on := true
-	ov := overrides{ConstSpeed: &on}
-
-	resolved := ov.apply(base)
-
-	require.True(t, resolved.ConstSpeed)
-}
-
-func TestParseOverridesFormAllBlankYieldsNoOverrides(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{})
-
-	ov, err := parseOverridesForm(r)
-
-	require.NoError(t, err)
-	require.Equal(t, overrides{}, ov)
-}
-
-func TestParseOverridesFormParsesProvidedFields(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{
-		"speed_pendown": {"10"},
-		"const_speed":   {"true"},
-	})
-
-	ov, err := parseOverridesForm(r)
-
-	require.NoError(t, err)
-	require.NotNil(t, ov.SpeedPendown)
-	require.Equal(t, 10, *ov.SpeedPendown)
-	require.NotNil(t, ov.ConstSpeed)
-	require.True(t, *ov.ConstSpeed)
-	require.Nil(t, ov.SpeedPenup)
-}
-
-func TestParseOverridesFormRejectsNonIntegerField(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{"speed_pendown": {"fast"}})
-
-	_, err := parseOverridesForm(r)
-
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "speed_pendown")
-}
-
-func TestParseOverridesFormRejectsInvalidConstSpeed(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{"const_speed": {"maybe"}})
-
-	_, err := parseOverridesForm(r)
-
-	require.Error(t, err)
-}
-
-func httpRequestWithForm(t *testing.T, form url.Values) *http.Request {
-	t.Helper()
-	r, err := http.NewRequest(http.MethodPost, "/jobs", strings.NewReader(form.Encode()))
-	require.NoError(t, err)
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	require.NoError(t, r.ParseForm())
-	return r
-}
-
 func TestBuildAxicliArgsNoDevicePath(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 2, Penlift: 3}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "/data/files/a.svg"}, "/data/checkpoints/1.svg", cfg, device, "")
@@ -142,7 +57,7 @@ func TestBuildAxicliArgsNoDevicePath(t *testing.T) {
 }
 
 func TestBuildAxicliArgsWithDevicePath(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "/data/files/a.svg"}, "/data/checkpoints/1.svg", cfg, device, "/dev/axidraw")
@@ -155,29 +70,17 @@ func TestBuildAxicliArgsConstSpeedFlagOnlyWhenTrue(t *testing.T) {
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	target := axicliTarget{filePath: "f.svg"}
 
-	off := basePreset()
+	off := baseSettings()
 	off.ConstSpeed = false
 	require.NotContains(t, buildAxicliArgs(target, "c.svg", off, device, ""), "--const_speed")
 
-	on := basePreset()
+	on := baseSettings()
 	on.ConstSpeed = true
 	require.Contains(t, buildAxicliArgs(target, "c.svg", on, device, ""), "--const_speed")
 }
 
-func TestBuildAxicliArgsAppliesOverriddenSpeed(t *testing.T) {
-	device := deviceConfigView{Model: 1, Penlift: 1}
-	base := basePreset()
-	overridden := 99
-	resolved := (overrides{SpeedPendown: &overridden}).apply(base)
-
-	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "c.svg", resolved, device, "")
-
-	require.Contains(t, args, "99")
-	require.NotContains(t, args, "25")
-}
-
 func TestBuildAxicliArgsWholeModeUsesPlotMode(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "c.svg", cfg, device, "")
@@ -187,7 +90,7 @@ func TestBuildAxicliArgsWholeModeUsesPlotMode(t *testing.T) {
 }
 
 func TestBuildAxicliArgsLayersModeUsesLayerModeAndNumber(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	layer := 5
 
@@ -197,7 +100,7 @@ func TestBuildAxicliArgsLayersModeUsesLayerModeAndNumber(t *testing.T) {
 }
 
 func TestBuildAxicliArgsAlwaysIncludesCheckpointOutput(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "checkpoints/9.svg", cfg, device, "")
@@ -207,7 +110,7 @@ func TestBuildAxicliArgsAlwaysIncludesCheckpointOutput(t *testing.T) {
 }
 
 func TestBuildAxicliArgsResumeUsesResPlotModeIgnoringLayerNumber(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	layer := 2
 
@@ -221,9 +124,11 @@ func TestBuildAxicliArgsResumeUsesResPlotModeIgnoringLayerNumber(t *testing.T) {
 // submitJob POSTs a Job-creation form to fileID's upload-scoped endpoint
 // (POST /uploads/{id}/jobs) — the print page's route (ADR-0017) — without a
 // file_id form field, since the URL itself scopes the request to fileID.
+// Any Plot Settings field form doesn't carry is sent with its default, as
+// the print page always sends every input (see withPlotSettings).
 func submitJob(t *testing.T, s *Server, fileID int64, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	return doForm(t, s, http.MethodPost, "/uploads/"+strconv.FormatInt(fileID, 10)+"/jobs", form)
+	return doForm(t, s, http.MethodPost, "/uploads/"+strconv.FormatInt(fileID, 10)+"/jobs", withPlotSettings(form))
 }
 
 var printJobIDPattern = regexp.MustCompile(`id="print-job-(\d+)"`)
@@ -348,41 +253,11 @@ func TestJobSubmitAndComplete(t *testing.T) {
 		t.Fatal("axicli was not invoked")
 	}
 	require.Contains(t, gotArgs, "--speed_pendown")
-	require.Contains(t, gotArgs, "25") // preset's default, no override supplied
+	require.True(t, argPair(gotArgs, "--speed_pendown", "25"), "the submitted Plot Settings reach axicli")
 
 	require.Eventually(t, func() bool {
 		return strings.Contains(jobRow(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
-}
-
-func TestJobSubmitAppliesPassOverride(t *testing.T) {
-	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
-
-	argsCh := make(chan []string, 1)
-	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
-		argsCh <- args
-		return []byte("ok"), nil
-	}
-
-	rr := submitJob(t, s, fileID, url.Values{
-		"preset_id":     {strconv.FormatInt(presetID, 10)},
-		"speed_pendown": {"5"},
-	})
-	require.Equal(t, http.StatusOK, rr.Code)
-	jobID := firstPrintJobID(t, rr.Body.String())
-
-	select {
-	case gotArgs := <-argsCh:
-		require.Contains(t, gotArgs, "5")
-		require.NotContains(t, gotArgs, "25", "the preset's un-overridden default must not be used")
-	case <-time.After(2 * time.Second):
-		t.Fatal("axicli was not invoked")
-	}
-
-	require.Eventually(t, func() bool {
-		return strings.Contains(jobRow(t, s, jobID), "complete")
-	}, 2*time.Second, 10*time.Millisecond, "must wait for the background goroutine to finish before the test tears down its FileStore temp dir")
 }
 
 func TestJobRetryAfterFailureRunsFresh(t *testing.T) {
@@ -1367,10 +1242,10 @@ func passStatus(t *testing.T, s *Server, passID int64) string {
 
 func TestTryStartPassRunFailsIfStatusChangedConcurrently(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 
 	// Simulate a concurrent synchronous cancel landing between executePass
@@ -1385,10 +1260,10 @@ func TestTryStartPassRunFailsIfStatusChangedConcurrently(t *testing.T) {
 
 func TestTryStartPassRunSucceedsWhenStatusMatches(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 
 	started, err := s.tryStartPassRun(ctx, passID, "pending")
@@ -1399,10 +1274,10 @@ func TestTryStartPassRunSucceedsWhenStatusMatches(t *testing.T) {
 
 func TestTryCancelIfNotRunningFailsWhenAlreadyRunning(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 	require.NoError(t, s.setPassStatus(ctx, passID, "running", ""))
 
@@ -1414,11 +1289,11 @@ func TestTryCancelIfNotRunningFailsWhenAlreadyRunning(t *testing.T) {
 
 func TestTryCancelIfNotRunningSucceedsWhenPendingOrPaused(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
 	for _, status := range []string{"pending", "paused"} {
-		passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+		passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 		require.NoError(t, err)
 		require.NoError(t, s.setPassStatus(ctx, passID, status, ""))
 

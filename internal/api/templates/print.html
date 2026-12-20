@@ -1,6 +1,7 @@
 {{define "print_content"}}
 <h1>{{.Upload.Filename}}</h1>
 {{template "print_preview" .}}
+{{template "print_plot_settings" .}}
 {{template "print_section" .}}
 {{end}}
 
@@ -33,39 +34,47 @@
 
   {{template "print_device_busy" .}}
 
-  {{if .Job}}{{template "print_job_status" .Job}}{{end}}
-
   <h2>Print</h2>
   {{if .FormError}}<p class="error">{{.FormError}}</p>{{end}}
-  <form class="inline" hx-post="/uploads/{{.Upload.ID}}/jobs" hx-target="#print-section" hx-swap="outerHTML" hx-include="#print-preview">
+  <form class="inline" hx-post="/uploads/{{.Upload.ID}}/jobs" hx-target="#print-section" hx-swap="outerHTML" hx-include="#print-preview, #plot-settings">
     <input type="hidden" name="file_id" value="{{.Upload.ID}}">
-    <label>Preset
-      <select name="preset_id" required>
-        <option value="">Select a preset</option>
-        {{range .Presets}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      </select>
-    </label>
-    <label>Speed down override <input type="number" name="speed_pendown" placeholder="preset default"></label>
-    <label>Speed up override <input type="number" name="speed_penup" placeholder="preset default"></label>
-    <label>Accel override <input type="number" name="accel" placeholder="preset default"></label>
-    <label>Pen down override <input type="number" name="pen_pos_down" placeholder="preset default"></label>
-    <label>Pen up override <input type="number" name="pen_pos_up" placeholder="preset default"></label>
-    <label>Rate lower override <input type="number" name="pen_rate_lower" placeholder="preset default"></label>
-    <label>Rate raise override <input type="number" name="pen_rate_raise" placeholder="preset default"></label>
-    <label>Delay down override <input type="number" name="pen_delay_down" placeholder="preset default"></label>
-    <label>Delay up override <input type="number" name="pen_delay_up" placeholder="preset default"></label>
-    <label>Const speed override
-      <select name="const_speed">
-        <option value="">preset default</option>
-        <option value="true">on</option>
-        <option value="false">off</option>
-      </select>
-    </label>
     <button type="submit">Submit job</button>
     <button type="button" hx-post="/jobs/dry-run" hx-target="#dry-run-result" hx-swap="innerHTML">Dry run (time estimate, no printing)</button>
   </form>
   <div id="dry-run-result"></div>
+
+  {{if .Job}}{{template "print_job_status" .Job}}{{end}}
 </div>
+{{end}}
+
+{{/* print_plot_settings is its own block, outside #print-section, so that
+     submitting a Job (which re-renders #print-section) never resets the
+     values on screen. Every action includes it via hx-include. */}}
+{{define "print_plot_settings"}}
+<div id="plot-settings">
+  <h2>Plot Settings</h2>
+  <label>Preset
+    <select name="preset_id">
+      <option value="">None</option>
+      {{range .Presets}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  {{range .PlotSettings.Fields}}
+  <label>{{.Label}} <input type="number" name="{{.Name}}" value="{{.Value}}" required></label>
+  {{end}}
+  <label>Constant speed
+    <select name="const_speed">
+      <option value="false"{{if not .PlotSettings.ConstSpeed}} selected{{end}}>off</option>
+      <option value="true"{{if .PlotSettings.ConstSpeed}} selected{{end}}>on</option>
+    </select>
+  </label>
+</div>
+{{end}}
+
+{{define "plot_settings_summary"}}
+<details><summary>{{.Source.Label}}</summary>
+  <p>{{range $i, $f := .Settings.Fields}}{{if $i}}, {{end}}{{$f.Label}} {{$f.Value}}{{end}}, Constant speed {{if .Settings.ConstSpeed}}on{{else}}off{{end}}</p>
+</details>
 {{end}}
 
 {{define "print_device_busy"}}
@@ -79,7 +88,7 @@
 {{define "print_job_status"}}
 <div id="print-job-{{.ID}}"{{if .OOB}} hx-swap-oob="true"{{end}}{{if .Polling}} hx-get="/jobs/{{.ID}}/print-status" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
   <h2>Current job</h2>
-  <p>Preset: {{.PresetName}}</p>
+  <div>Plot Settings: {{template "plot_settings_summary" .}}</div>
   {{if eq .Status "awaiting-next-pass"}}
   <div class="layers-pause">
     <p>{{.Done}} of {{.PassCount}} done</p>

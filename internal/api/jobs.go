@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,108 +13,6 @@ import (
 	"github.com/srmullen/axicontrol/internal/svg"
 )
 
-// overrides holds an optional per-Pass key/value override layered on top of
-// a Preset, mirroring axicli's own args-override-config-file precedence
-// (ADR-0003) without forcing a new named Preset for a one-off tweak. A nil
-// field means "use the Preset's own value."
-type overrides struct {
-	SpeedPendown *int  `json:"speed_pendown,omitempty"`
-	SpeedPenup   *int  `json:"speed_penup,omitempty"`
-	Accel        *int  `json:"accel,omitempty"`
-	PenPosDown   *int  `json:"pen_pos_down,omitempty"`
-	PenPosUp     *int  `json:"pen_pos_up,omitempty"`
-	PenRateLower *int  `json:"pen_rate_lower,omitempty"`
-	PenRateRaise *int  `json:"pen_rate_raise,omitempty"`
-	PenDelayDown *int  `json:"pen_delay_down,omitempty"`
-	PenDelayUp   *int  `json:"pen_delay_up,omitempty"`
-	ConstSpeed   *bool `json:"const_speed,omitempty"`
-}
-
-// apply resolves base (a Preset's plot-affecting values) with o layered on
-// top, returning the single config that gets passed to axicli.
-func (o overrides) apply(base presetView) presetView {
-	resolved := base
-	if o.SpeedPendown != nil {
-		resolved.SpeedPendown = *o.SpeedPendown
-	}
-	if o.SpeedPenup != nil {
-		resolved.SpeedPenup = *o.SpeedPenup
-	}
-	if o.Accel != nil {
-		resolved.Accel = *o.Accel
-	}
-	if o.PenPosDown != nil {
-		resolved.PenPosDown = *o.PenPosDown
-	}
-	if o.PenPosUp != nil {
-		resolved.PenPosUp = *o.PenPosUp
-	}
-	if o.PenRateLower != nil {
-		resolved.PenRateLower = *o.PenRateLower
-	}
-	if o.PenRateRaise != nil {
-		resolved.PenRateRaise = *o.PenRateRaise
-	}
-	if o.PenDelayDown != nil {
-		resolved.PenDelayDown = *o.PenDelayDown
-	}
-	if o.PenDelayUp != nil {
-		resolved.PenDelayUp = *o.PenDelayUp
-	}
-	if o.ConstSpeed != nil {
-		resolved.ConstSpeed = *o.ConstSpeed
-	}
-	return resolved
-}
-
-// parseOverridesForm reads optional per-field overrides out of an
-// already-parsed request form. A blank field means "no override"; a
-// non-blank field that fails to parse is a validation error.
-func parseOverridesForm(r *http.Request) (overrides, error) {
-	var ov overrides
-
-	intFields := []struct {
-		name string
-		dst  **int
-	}{
-		{"speed_pendown", &ov.SpeedPendown},
-		{"speed_penup", &ov.SpeedPenup},
-		{"accel", &ov.Accel},
-		{"pen_pos_down", &ov.PenPosDown},
-		{"pen_pos_up", &ov.PenPosUp},
-		{"pen_rate_lower", &ov.PenRateLower},
-		{"pen_rate_raise", &ov.PenRateRaise},
-		{"pen_delay_down", &ov.PenDelayDown},
-		{"pen_delay_up", &ov.PenDelayUp},
-	}
-
-	for _, f := range intFields {
-		raw := r.FormValue(f.name)
-		if raw == "" {
-			continue
-		}
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return overrides{}, fmt.Errorf("%s override must be an integer", f.name)
-		}
-		*f.dst = &n
-	}
-
-	switch raw := r.FormValue("const_speed"); raw {
-	case "":
-	case "true":
-		v := true
-		ov.ConstSpeed = &v
-	case "false":
-		v := false
-		ov.ConstSpeed = &v
-	default:
-		return overrides{}, fmt.Errorf("const_speed override must be true, false, or blank")
-	}
-
-	return ov, nil
-}
-
 // jobRowView is a Job's list of Passes flattened into one row, reporting on
 // whichever Pass is currently "active" (see activePass): Job status is
 // derived from its Passes' statuses (ADR-0002), not tracked independently.
@@ -123,7 +20,6 @@ type jobRowView struct {
 	ID         int64
 	FileID     int64
 	Filename   string
-	PresetName string
 	Status     string
 	Output     string
 	CreatedAt  string
@@ -138,6 +34,12 @@ type jobRowView struct {
 	// there both is a previous Pass and the active one hasn't started yet.
 	LayerNumber     *int
 	PrevLayerNumber *int
+
+	// Settings is the active Pass's recorded Plot Settings snapshot, and
+	// Source where they came from (ADR-0018) — both read from the Pass
+	// itself, so editing or deleting a Preset never changes them.
+	Settings plotSettings
+	Source   plotSettingsSource
 
 	// OOB marks this row for an out-of-band swap (see writeJobUpdateEvent):
 	// set only when rendering a row to push over SSE, never for a row
@@ -169,13 +71,43 @@ type passSummary struct {
 	SequenceIndex int
 	Status        string
 	Output        string
-	PresetName    string
 	LayerNumber   *int
+	Settings      plotSettings
+	Source        plotSettingsSource
 }
 
-const passSummaryQuery = `SELECT p.id, p.sequence_index, p.status, p.output, pr.name, p.layer_number
-	FROM passes p JOIN presets pr ON pr.id = p.preset_id
-	WHERE p.job_id = ? ORDER BY p.sequence_index`
+// passSummaryColumns are the passes columns scanPassSummary reads, in order.
+const passSummaryColumns = `p.id, p.sequence_index, p.status, p.output, p.layer_number,
+	p.speed_pendown, p.speed_penup, p.accel, p.pen_pos_down, p.pen_pos_up,
+	p.pen_rate_lower, p.pen_rate_raise, p.pen_delay_down, p.pen_delay_up, p.const_speed,
+	p.preset_name, p.plot_settings_modified`
+
+const passSummaryQuery = `SELECT ` + passSummaryColumns + `
+	FROM passes p WHERE p.job_id = ? ORDER BY p.sequence_index`
+
+// scanPassSummary scans passSummaryColumns, preceded by any extra
+// destinations the caller's query selects first.
+func scanPassSummary(row interface{ Scan(...any) error }, extra ...any) (passSummary, error) {
+	var p passSummary
+	var layerNumber sql.NullInt64
+	var presetName sql.NullString
+	ps := &p.Settings
+	dest := append(extra, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &layerNumber,
+		&ps.SpeedPendown, &ps.SpeedPenup, &ps.Accel, &ps.PenPosDown, &ps.PenPosUp,
+		&ps.PenRateLower, &ps.PenRateRaise, &ps.PenDelayDown, &ps.PenDelayUp, &ps.ConstSpeed,
+		&presetName, &p.Source.Modified)
+	if err := row.Scan(dest...); err != nil {
+		return passSummary{}, err
+	}
+	if layerNumber.Valid {
+		n := int(layerNumber.Int64)
+		p.LayerNumber = &n
+	}
+	if presetName.Valid {
+		p.Source.PresetName = &presetName.String
+	}
+	return p, nil
+}
 
 func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]passSummary, error) {
 	rows, err := s.db.QueryContext(ctx, passSummaryQuery, jobID)
@@ -186,14 +118,9 @@ func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]pa
 
 	var passes []passSummary
 	for rows.Next() {
-		var p passSummary
-		var layerNumber sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.SequenceIndex, &p.Status, &p.Output, &p.PresetName, &layerNumber); err != nil {
+		p, err := scanPassSummary(rows)
+		if err != nil {
 			return nil, err
-		}
-		if layerNumber.Valid {
-			n := int(layerNumber.Int64)
-			p.LayerNumber = &n
 		}
 		passes = append(passes, p)
 	}
@@ -205,9 +132,8 @@ func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]pa
 // counterpart to loadPassSummariesForJob, used by loadJobs to avoid a
 // per-Job round trip.
 func (s *Server) loadAllPassSummariesByJob(ctx context.Context) (map[int64][]passSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.job_id, p.id, p.sequence_index, p.status, p.output, pr.name, p.layer_number
-		FROM passes p JOIN presets pr ON pr.id = p.preset_id
-		ORDER BY p.job_id, p.sequence_index`)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.job_id, `+passSummaryColumns+`
+		FROM passes p ORDER BY p.job_id, p.sequence_index`)
 	if err != nil {
 		return nil, err
 	}
@@ -216,14 +142,9 @@ func (s *Server) loadAllPassSummariesByJob(ctx context.Context) (map[int64][]pas
 	byJob := map[int64][]passSummary{}
 	for rows.Next() {
 		var jobID int64
-		var p passSummary
-		var layerNumber sql.NullInt64
-		if err := rows.Scan(&jobID, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &p.PresetName, &layerNumber); err != nil {
+		p, err := scanPassSummary(rows, &jobID)
+		if err != nil {
 			return nil, err
-		}
-		if layerNumber.Valid {
-			n := int(layerNumber.Int64)
-			p.LayerNumber = &n
 		}
 		byJob[jobID] = append(byJob[jobID], p)
 	}
@@ -332,13 +253,14 @@ func buildJobRowView(id, fileID int64, filename, createdAt string, passes []pass
 		FileID:          fileID,
 		Filename:        filename,
 		CreatedAt:       createdAt,
-		PresetName:      active.PresetName,
 		Status:          deriveJobStatus(passes),
 		Output:          active.Output,
 		PassNumber:      active.SequenceIndex + 1,
 		PassCount:       len(passes),
 		LayerNumber:     active.LayerNumber,
 		PrevLayerNumber: prevLayerNumber,
+		Settings:        active.Settings,
+		Source:          active.Source,
 	}
 }
 
@@ -514,7 +436,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 // createJobForFile validates and creates a Job for fileID (an Upload's
-// file id) and Presets it against presetID, starting its first Pass in the
+// file id) whose Passes all record settings (and their source), starting its first Pass in the
 // background on success. Shared by the print page's job-creation endpoint
 // (ADR-0017); exactly one of its three return values is meaningful: a
 // successfully started firstPassID, a user-facing validation message (e.g.
@@ -523,7 +445,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 // singleLayer is only consulted when mode is "single_layer" — the one Layer
 // number the resulting Job's lone Pass plots, distinct from "layers" mode's
 // one-Pass-per-discovered-Layer sequencing (CONTEXT.md's Plot Mode entry).
-func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, mode string, singleLayer *int, ov overrides) (firstPassID int64, userErr string, err error) {
+func (s *Server) createJobForFile(ctx context.Context, fileID int64, mode string, singleLayer *int, settings plotSettings, source plotSettingsSource) (firstPassID int64, userErr string, err error) {
 	if mode == "" {
 		mode = "whole"
 	}
@@ -534,12 +456,6 @@ func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, m
 	_, storageKey, err := s.loadFileRecord(ctx, fileID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "selected file not found", nil
-	} else if err != nil {
-		return 0, "", err
-	}
-
-	if _, err := s.loadPreset(ctx, presetID); errors.Is(err, sql.ErrNoRows) {
-		return 0, "selected preset not found", nil
 	} else if err != nil {
 		return 0, "", err
 	}
@@ -573,7 +489,7 @@ func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, m
 		return 0, deviceBusyMessage, nil
 	}
 
-	firstPassID, err = s.insertJobAndPasses(ctx, fileID, presetID, mode, layerNumbers, ov)
+	firstPassID, err = s.insertJobAndPasses(ctx, fileID, mode, layerNumbers, settings, source)
 	if err != nil {
 		s.releaseDevice(true)
 		return 0, "", err
@@ -619,17 +535,10 @@ func passLayerNumbersFor(layerNumbers []int) []*int {
 
 // insertJobAndPasses creates a Job of the given mode and one Pass per entry
 // in layerNumbers, in order (layerNumbers is ignored for whole mode, which
-// always gets exactly one Pass with no layer number). Every Pass shares the
-// same Preset + overrides — layers mode reuses whole-mode's config
-// resolution unchanged per Pass rather than accepting a distinct config per
-// layer. Returns the id of the first Pass, the one that starts immediately
+// always gets exactly one Pass with no layer number). Every Pass starts with
+// the same Plot Settings snapshot and source (ADR-0018). Returns the id of the first Pass, the one that starts immediately
 // on submission.
-func (s *Server) insertJobAndPasses(ctx context.Context, fileID, presetID int64, mode string, layerNumbers []int, ov overrides) (int64, error) {
-	overridesJSON, err := json.Marshal(ov)
-	if err != nil {
-		return 0, fmt.Errorf("marshal overrides: %w", err)
-	}
-
+func (s *Server) insertJobAndPasses(ctx context.Context, fileID int64, mode string, layerNumbers []int, settings plotSettings, source plotSettingsSource) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -647,8 +556,15 @@ func (s *Server) insertJobAndPasses(ctx context.Context, fileID, presetID int64,
 
 	var firstPassID int64
 	for i, layerNumber := range passLayerNumbersFor(layerNumbers) {
-		res, err = tx.ExecContext(ctx, `INSERT INTO passes (job_id, sequence_index, preset_id, overrides, status, layer_number)
-			VALUES (?, ?, ?, ?, 'pending', ?)`, jobID, i, presetID, string(overridesJSON), layerNumber)
+		res, err = tx.ExecContext(ctx, `INSERT INTO passes (job_id, sequence_index, status, layer_number,
+			speed_pendown, speed_penup, accel, pen_pos_down, pen_pos_up,
+			pen_rate_lower, pen_rate_raise, pen_delay_down, pen_delay_up, const_speed,
+			preset_name, plot_settings_modified)
+			VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			jobID, i, layerNumber,
+			settings.SpeedPendown, settings.SpeedPenup, settings.Accel, settings.PenPosDown, settings.PenPosUp,
+			settings.PenRateLower, settings.PenRateRaise, settings.PenDelayDown, settings.PenDelayUp, settings.ConstSpeed,
+			source.PresetName, source.Modified)
 		if err != nil {
 			return 0, err
 		}

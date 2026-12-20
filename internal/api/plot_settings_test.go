@@ -1,0 +1,255 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// plotSettingsValues is a complete Plot Settings form submission holding the
+// app's built-in defaults, as the print page renders them on load. Callers
+// layer their own changes on top with set.
+func plotSettingsValues() url.Values {
+	return url.Values{
+		"speed_pendown":  {"25"},
+		"speed_penup":    {"75"},
+		"accel":          {"75"},
+		"pen_pos_down":   {"40"},
+		"pen_pos_up":     {"60"},
+		"pen_rate_lower": {"50"},
+		"pen_rate_raise": {"50"},
+		"pen_delay_down": {"0"},
+		"pen_delay_up":   {"0"},
+		"const_speed":    {"false"},
+	}
+}
+
+// withPlotSettings returns form plus every Plot Settings field it doesn't
+// already carry, filled with the defaults — the shape of every request the
+// print page sends, since its inputs are always filled in.
+func withPlotSettings(form url.Values) url.Values {
+	merged := url.Values{}
+	for k, v := range plotSettingsValues() {
+		merged[k] = v
+	}
+	for k, v := range form {
+		merged[k] = v
+	}
+	return merged
+}
+
+func printStatus(t *testing.T, s *Server, jobID int64) string {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/jobs/"+strconv.FormatInt(jobID, 10)+"/print-status", nil)
+	s.ServeHTTP(rr, req)
+	return rr.Body.String()
+}
+
+func jobsPage(t *testing.T, s *Server) string {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/jobs", nil)
+	s.ServeHTTP(rr, req)
+	return rr.Body.String()
+}
+
+// argPair reports whether args contains flag immediately followed by value.
+func argPair(args []string, flag, value string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == value {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPrintPageRendersEveryPlotSettingFilledWithDefaults(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+
+	body := printPage(t, s, fileID).Body.String()
+
+	for name, want := range map[string]string{
+		"speed_pendown":  "25",
+		"speed_penup":    "75",
+		"accel":          "75",
+		"pen_pos_down":   "40",
+		"pen_pos_up":     "60",
+		"pen_rate_lower": "50",
+		"pen_rate_raise": "50",
+		"pen_delay_down": "0",
+		"pen_delay_up":   "0",
+	} {
+		require.Contains(t, body, `name="`+name+`" value="`+want+`"`, "input %s must be filled with its default", name)
+	}
+	require.Contains(t, body, `name="const_speed"`)
+	require.Contains(t, body, "Pen down position")
+	require.NotContains(t, strings.ToLower(body), "override")
+	require.NotContains(t, body, "preset default")
+}
+
+func TestJobSubmitWithoutPresetRecordsSubmittedSettings(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+
+	argsCh := make(chan []string, 1)
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		argsCh <- args
+		return []byte("ok"), nil
+	}
+
+	form := plotSettingsValues()
+	form.Set("pen_pos_down", "35")
+	form.Set("const_speed", "true")
+	rr := submitJob(t, s, fileID, form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.NotContains(t, rr.Body.String(), `class="error"`)
+	jobID := firstPrintJobID(t, rr.Body.String())
+
+	select {
+	case args := <-argsCh:
+		require.True(t, argPair(args, "--pen_pos_down", "35"), "args: %v", args)
+		require.True(t, argPair(args, "--speed_pendown", "25"), "args: %v", args)
+		require.Contains(t, args, "--const_speed")
+	case <-time.After(2 * time.Second):
+		t.Fatal("axicli was not invoked")
+	}
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	require.Contains(t, jobRow(t, s, jobID), "custom settings")
+	require.Contains(t, jobRow(t, s, jobID), "Pen down position 35")
+}
+
+func TestJobSubmitRejectsMissingOrInvalidPlotSetting(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		t.Error("axicli must not run for an invalid submission")
+		return nil, nil
+	}
+
+	missing := plotSettingsValues()
+	missing.Del("pen_pos_down")
+	path := "/uploads/" + itoa(fileID) + "/jobs"
+	rr := doForm(t, s, http.MethodPost, path, missing) // not submitJob: it would fill the gap
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "Pen down position is required")
+	require.NotContains(t, rr.Body.String(), "print-job-")
+
+	invalid := plotSettingsValues()
+	invalid.Set("accel", "fast")
+	invalid.Set("const_speed", "maybe")
+	rr = doForm(t, s, http.MethodPost, path, invalid)
+	require.Contains(t, rr.Body.String(), "Acceleration must be a whole number")
+	require.Contains(t, rr.Body.String(), "Constant speed must be on or off")
+}
+
+func TestJobSubmittedFromPresetShowsBasedOnAndModified(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedFileAndPreset(t, s) // preset "fine-detail" holds the defaults
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}
+
+	form := plotSettingsValues()
+	form.Set("preset_id", strconv.FormatInt(presetID, 10))
+	rr := submitJob(t, s, fileID, form)
+	jobID := firstPrintJobID(t, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "based on fine-detail")
+	require.NotContains(t, rr.Body.String(), "(modified)")
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	form.Set("pen_pos_up", "70")
+	rr = submitJob(t, s, fileID, form)
+	jobID = firstPrintJobID(t, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "based on fine-detail (modified)")
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Contains(t, jobsPage(t, s), "based on fine-detail (modified)")
+}
+
+func TestEditingOrDeletingPresetLeavesRecordedPassUnchanged(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}
+
+	form := plotSettingsValues()
+	form.Set("preset_id", strconv.FormatInt(presetID, 10))
+	form.Set("mode", "layers")
+	rr := submitJob(t, s, fileID, form)
+	jobID := firstPrintJobID(t, rr.Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "awaiting-next-pass")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	edited := presetForm("fine-detail")
+	edited.Set("pen_pos_down", "12")
+	require.Equal(t, http.StatusOK, doForm(t, s, http.MethodPut, "/presets/"+itoa(presetID), edited).Code)
+
+	status := printStatus(t, s, jobID)
+	require.Contains(t, status, "based on fine-detail")
+	require.Contains(t, status, "Pen down position 40")
+	require.NotContains(t, status, "Pen down position 12")
+
+	req := httptest.NewRequest(http.MethodDelete, "/presets/"+itoa(presetID), nil)
+	rr = httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	status = printStatus(t, s, jobID)
+	require.Contains(t, status, "based on fine-detail")
+	require.Contains(t, status, "Pen down position 40")
+	jobs := jobsPage(t, s)
+	require.Contains(t, jobs, "based on fine-detail")
+	require.Contains(t, jobs, "Pen down position 40")
+}
+
+func TestDryRunUsesSubmittedPlotSettings(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+
+	var gotArgs []string
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		gotArgs = args
+		return []byte("ok"), nil
+	}
+
+	form := plotSettingsValues()
+	form.Set("file_id", strconv.FormatInt(fileID, 10))
+	form.Set("speed_pendown", "5")
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", form)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	require.True(t, argPair(gotArgs, "--speed_pendown", "5"), "args: %v", gotArgs)
+	require.True(t, argPair(gotArgs, "--pen_pos_down", "40"), "args: %v", gotArgs)
+	require.Contains(t, gotArgs, "--model")
+	require.Contains(t, gotArgs, "--penlift")
+}
+
+func TestDryRunRejectsInvalidPlotSetting(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+
+	form := plotSettingsValues()
+	form.Set("file_id", strconv.FormatInt(fileID, 10))
+	form.Del("pen_delay_up")
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "Pen up delay is required")
+}
