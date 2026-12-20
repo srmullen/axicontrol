@@ -529,3 +529,90 @@ func TestSetupTogglePassesSubmittedPlotSettings(t *testing.T) {
 	require.Equal(t, []string{"--mode", "toggle"}, gotArgs[:2])
 	require.True(t, argPair(gotArgs, "--pen_pos_down", "35"), "args: %v", gotArgs)
 }
+
+// setupPaths is every one-command Setup action (Move, which needs x/y, is
+// exercised separately).
+var setupPaths = []string{"/setup/sysinfo", "/setup/cycle", "/setup/toggle", "/setup/align", "/setup/disable-xy", "/setup/enable-xy", "/setup/walk-home"}
+
+func TestSetupActionsRejectedWhilePassPaused(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedFileAndPreset(t, s)
+
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}
+	enableMotors(t, s)
+
+	fakeRun, argsCh := interruptibleAxicli()
+	s.runAxicli = fakeRun
+	rr := submitJob(t, s, fileID, url.Values{"preset_id": {strconv.FormatInt(presetID, 10)}})
+	require.Equal(t, http.StatusOK, rr.Code)
+	jobID := firstPrintJobID(t, rr.Body.String())
+	<-argsCh
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "pause").Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "paused")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Resuming continues from the checkpoint, which assumes the carriage
+	// hasn't moved since the pause, so nothing may touch the device now.
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		t.Errorf("Setup action reached axicli while a Pass was paused: %v", args)
+		return []byte("ok"), nil
+	}
+	for _, path := range setupPaths {
+		rr := postSetup(t, s, path, nil)
+		require.Equal(t, http.StatusOK, rr.Code, path)
+		require.Contains(t, rr.Body.String(), "already printing", path)
+	}
+	rr = postSetup(t, s, "/setup/move", url.Values{"x": {"1"}, "y": {"1"}})
+	require.Contains(t, rr.Body.String(), "already printing")
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "cancel").Code)
+}
+
+func TestSetupActionsAllowedWhileLayersJobAwaitsNextPass(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	var calls [][]string
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return []byte("setup ok"), nil
+	}
+
+	// Enable first so Home/Move aren't blocked by the motors-disabled guard;
+	// disable/align come last for the same reason.
+	for _, path := range []string{"/setup/enable-xy", "/setup/sysinfo", "/setup/cycle", "/setup/toggle", "/setup/walk-home"} {
+		rr := postSetup(t, s, path, nil)
+		require.Equal(t, http.StatusOK, rr.Code, path)
+		require.NotContains(t, rr.Body.String(), "already printing", path)
+		require.Contains(t, rr.Body.String(), "setup ok", path)
+	}
+	rr := postSetup(t, s, "/setup/move", url.Values{"x": {"3"}, "y": {"4"}})
+	require.NotContains(t, rr.Body.String(), "already printing")
+	require.Contains(t, rr.Body.String(), "(3, 4)")
+	for _, path := range []string{"/setup/align", "/setup/disable-xy"} {
+		rr := postSetup(t, s, path, nil)
+		require.NotContains(t, rr.Body.String(), "already printing", path)
+		require.Contains(t, rr.Body.String(), "setup ok", path)
+	}
+	require.Len(t, calls, 9, "every Setup action must reach axicli")
+
+	// Running Setup actions must not drop the waiting Job's claim: an
+	// unrelated Job still can't start between layers.
+	wholeFileID, _ := seedFileAndPreset(t, s)
+	rr = submitJob(t, s, wholeFileID, url.Values{"preset_id": {strconv.FormatInt(presetID, 10)}})
+	require.Contains(t, rr.Body.String(), "already printing")
+
+	// ...and the waiting Job can still be advanced and finished.
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("layer plotted"), nil
+	}
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "advance").Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+}

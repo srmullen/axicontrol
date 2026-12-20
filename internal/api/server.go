@@ -29,17 +29,22 @@ type Server struct {
 	runAxicli  func(ctx context.Context, args ...string) ([]byte, error)
 	templates  *template.Template
 
-	// printMu guards deviceClaimed and passRunning: axicli talks to one
-	// physical, node-pinned AxiDraw (ADR-0001). deviceClaimed spans a whole
-	// Job, start to terminal — held through a layers-mode Job's
-	// awaiting-next-pass gaps too, so an unrelated Job can't interleave a
-	// Pass on the same still-mounted artwork between layers. passRunning is
-	// the finer-grained "an axicli subprocess is actually executing right
-	// now" flag, used to guard against double-starting a Pass (e.g. a
-	// double-clicked advance).
-	printMu       sync.Mutex
-	deviceClaimed bool
-	passRunning   bool
+	// printMu guards the device-claim flags: axicli talks to one physical,
+	// node-pinned AxiDraw (ADR-0001). deviceClaimed spans a whole Job, start
+	// to terminal — held through a layers-mode Job's awaiting-next-pass gaps
+	// too, so an unrelated Job can't interleave a Pass on the same
+	// still-mounted artwork between layers. passRunning is the finer-grained
+	// "a Pass's axicli subprocess is executing right now" flag, used to
+	// guard against double-starting a Pass (e.g. a double-clicked advance).
+	// awaitingNextPass marks the claimed Job as waiting between layers (as
+	// opposed to paused mid-Pass), the one claimed state Setup actions may
+	// run in. setupRunning marks a Setup action's axicli call in flight, so
+	// neither a Pass nor another Setup action starts alongside it.
+	printMu          sync.Mutex
+	deviceClaimed    bool
+	passRunning      bool
+	awaitingNextPass bool
+	setupRunning     bool
 
 	// runMu guards currentRun: the in-flight axicli subprocess invocation
 	// (if any), so a pause/cancel HTTP handler can reach into whichever

@@ -114,20 +114,21 @@ func (s *Server) setupOptions(w http.ResponseWriter, r *http.Request) (opts []st
 }
 
 // runSetupAction claims the device for the duration of a single Setup
-// command and shells args through axicli. It claims and releases the device
-// the same way a Job does (tryClaimDevice/releaseDevice) rather than merely
-// peeking at whether one is claimed — exactly one physical AxiDraw exists
+// command and shells args through axicli. It holds a Setup claim
+// (tryStartSetup/finishSetup) for the whole command rather than merely
+// peeking at the device state — exactly one physical AxiDraw exists
 // (ADR-0001), so a Setup command and a Pass's own axicli subprocess must
 // never run concurrently, not just never be allowed to *start*
-// concurrently. ok reports whether the caller should go on to do anything
+// concurrently. A Job waiting for its next layer keeps its claim
+// throughout. ok reports whether the caller should go on to do anything
 // else (e.g. update tracked position); when false, this has already
 // written the HTTP response.
 func (s *Server) runSetupAction(w http.ResponseWriter, r *http.Request, args []string) (output string, ok bool) {
-	if !s.tryClaimDevice() {
+	if !s.tryStartSetup() {
 		s.renderSetupSection(w, "", deviceBusyMessage)
 		return "", false
 	}
-	defer s.releaseDevice(true)
+	defer s.finishSetup()
 
 	out, err := s.runAxicli(r.Context(), args...)
 	if err != nil {
@@ -261,11 +262,11 @@ func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.tryClaimDevice() {
+	if !s.tryStartSetup() {
 		s.renderSetupSection(w, "", deviceBusyMessage)
 		return
 	}
-	defer s.releaseDevice(true)
+	defer s.finishSetup()
 
 	s.posMu.Lock()
 	deltaX := x - s.carriageX

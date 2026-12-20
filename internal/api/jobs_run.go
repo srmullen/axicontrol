@@ -12,7 +12,7 @@ import (
 func (s *Server) tryClaimDevice() bool {
 	s.printMu.Lock()
 	defer s.printMu.Unlock()
-	if s.deviceClaimed {
+	if s.deviceClaimed || s.setupRunning {
 		return false
 	}
 	s.deviceClaimed = true
@@ -25,15 +25,51 @@ func (s *Server) tryClaimDevice() bool {
 // layers-mode Job's awaiting-next-pass gap (see releaseDevice) so an
 // unrelated Job can't interleave a Pass on the same still-mounted artwork
 // between layers; this only guards against double-starting the same Pass
-// (e.g. a double-clicked advance).
+// (e.g. a double-clicked advance), and against starting a Pass while a
+// Setup action (allowed during the awaiting-next-pass gap) is still using
+// the device.
 func (s *Server) tryStartNextPass() bool {
 	s.printMu.Lock()
 	defer s.printMu.Unlock()
-	if s.passRunning {
+	if s.passRunning || s.setupRunning {
 		return false
 	}
 	s.passRunning = true
+	s.awaitingNextPass = false
 	return true
+}
+
+// tryStartSetup claims the device for one Setup action. Allowed when no Job
+// claims the device, or when the claiming Job is waiting for its next layer
+// (the user re-inks or adjusts between layers); rejected while a Pass is
+// running or paused (resume continues from a checkpoint that assumes the
+// carriage hasn't moved) and while another Setup action is in flight. It
+// never touches the Job's own claim, so finishSetup can't release it.
+func (s *Server) tryStartSetup() bool {
+	s.printMu.Lock()
+	defer s.printMu.Unlock()
+	if s.setupRunning || s.passRunning || (s.deviceClaimed && !s.awaitingNextPass) {
+		return false
+	}
+	s.setupRunning = true
+	return true
+}
+
+// finishSetup ends the Setup action tryStartSetup started.
+func (s *Server) finishSetup() {
+	s.printMu.Lock()
+	s.setupRunning = false
+	s.printMu.Unlock()
+}
+
+// releaseDeviceAwaitingNextPass ends a layers-mode Job's Pass while keeping
+// the Job's claim, marking it as waiting between layers so Setup actions
+// may run until Advance starts the next Pass.
+func (s *Server) releaseDeviceAwaitingNextPass() {
+	s.printMu.Lock()
+	s.passRunning = false
+	s.awaitingNextPass = true
+	s.printMu.Unlock()
 }
 
 // releaseDevice marks the current Pass no longer running, and releases the
@@ -45,6 +81,7 @@ func (s *Server) releaseDevice(jobDone bool) {
 	s.passRunning = false
 	if jobDone {
 		s.deviceClaimed = false
+		s.awaitingNextPass = false
 	}
 	s.printMu.Unlock()
 }
@@ -272,7 +309,7 @@ func (s *Server) executePass(passID int64) {
 		s.releaseDevice(true)
 		s.notify(ctx, newJobEvent("job.complete", jobID, passID, "complete", output))
 	case "awaiting-next-pass":
-		s.releaseDevice(false)
+		s.releaseDeviceAwaitingNextPass()
 		s.notify(ctx, newJobEvent("job.awaiting-next-pass", jobID, passID, "awaiting-next-pass", ""))
 	default:
 		// Shouldn't happen: the Pass just written "complete" only ever
