@@ -36,7 +36,7 @@ func (s *Server) tryStartNextPass() string {
 		return setupRunningMessage
 	}
 	if s.passRunning {
-		return "this job's next pass is already starting"
+		return "this job's pass is already starting"
 	}
 	s.passRunning = true
 	s.awaitingNextPass = false
