@@ -65,9 +65,15 @@ type Server struct {
 	// never persisted, so a pod restart loses tracking until the next home.
 	// motorsDisabled starts true (the hardware itself powers up with XY
 	// motors off) and is set by disable_xy/align, cleared by enable_xy.
+	// positionUnknown is set when a Pass fails or is cancelled mid-plot
+	// (the carriage stopped wherever axicli was interrupted, so carriageX/Y
+	// no longer describe it) and cleared by walk_home or enable_xy, the
+	// reference points that give a known zero again. A completed Pass
+	// zeroes carriageX/Y instead: axicli ends every Pass back at its origin.
 	posMu                sync.Mutex
 	carriageX, carriageY float64
 	motorsDisabled       bool
+	positionUnknown      bool
 }
 
 // NewServer constructs a Server with routes registered and ready to serve.
