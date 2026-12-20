@@ -2,7 +2,7 @@
 name: axicontrol-axisim-02-pen-motors-origin
 description: Axisim pen, motor and move commands, the Origin rules, and sim hand-move
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -38,3 +38,7 @@ The print page's Setup controls drive the simulated device as they would a real 
 ## Blocked by
 
 - `axicontrol-axisim-01-walking-skeleton`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.

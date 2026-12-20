@@ -2,7 +2,7 @@
 name: axicontrol-axisim-03-plot-and-layers
 description: Axisim plot and layers modes run to completion with a completed checkpoint
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -38,3 +38,7 @@ A whole-mode or single-Layer Pass runs to Complete against Axisim, taking long e
 ## Blocked by
 
 - `axicontrol-axisim-02-pen-motors-origin`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.

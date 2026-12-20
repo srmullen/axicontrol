@@ -2,7 +2,7 @@
 name: axicontrol-axisim-05-dry-run
 description: Axisim --preview --report_time estimates without touching device state
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -30,3 +30,9 @@ A dry run works against Axisim as it does on the real tool. `--preview` (with or
 ## Blocked by
 
 - `axicontrol-axisim-03-plot-and-layers`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.
+
+Not done: the manual check that the dry-run estimate shows on the print page against `axisim` needs a person.

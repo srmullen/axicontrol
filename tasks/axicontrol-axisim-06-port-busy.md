@@ -2,7 +2,7 @@
 name: axicontrol-axisim-06-port-busy
 description: Axisim refuses device calls during a running plot and recovers from a dead plot
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -31,3 +31,7 @@ Axisim pushes back like a real, single device. axicontrol's own device-claim log
 ## Blocked by
 
 - `axicontrol-axisim-03-plot-and-layers`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.

@@ -2,7 +2,7 @@
 name: axicontrol-axisim-07-failure-injection
 description: Axisim sim disconnect/reconnect and sim fail-next (with --after N)
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -36,3 +36,7 @@ The operator can make the simulated hardware misbehave, to see how axicontrol ha
 ## Blocked by
 
 - `axicontrol-axisim-03-plot-and-layers`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.

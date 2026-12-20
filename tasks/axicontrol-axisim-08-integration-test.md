@@ -2,7 +2,7 @@
 name: axicontrol-axisim-08-integration-test
 description: Integration test of axicontrol's real subprocess path against a built axisim
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -43,3 +43,9 @@ Mirror the scenarios in the `internal/api` tests that use a fake `runAxicli` (se
 - `axicontrol-axisim-04-pause-cancel-resume`
 - `axicontrol-axisim-06-port-busy`
 - `axicontrol-axisim-07-failure-injection`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.
+
+Deviation: the ticket expects the Tracked Position to be unknown after a pause. axicontrol deliberately keeps it on pause (the paused Job keeps the device claimed; `internal/api/jobs_run.go`), and the spec allows only the `AXICONTROL_AXICLI_BIN` change to axicontrol, so the test asserts the current behaviour. "Unknown" is covered by the fail-next `--after` and cancel scenarios.

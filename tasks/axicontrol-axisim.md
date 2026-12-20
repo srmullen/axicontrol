@@ -2,7 +2,7 @@
 name: axicontrol-axisim
 description: 'Axisim: an axicli-compatible CLI that simulates an AxiDraw, so axicontrol can run end to end without hardware'
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -152,3 +152,9 @@ Between calls, Axisim keeps the state a real unit would hold in a JSON state fil
 ## Further Notes
 
 - axicontrol counts an interrupted run as paused or cancelled only when the subprocess exits non-zero. Axisim follows that, but nobody has checked what real axicli exits with after SIGINT; see `axicontrol-axicli-sigint-exit-code`. If real axicli exits 0, Axisim would hide a real bug, so update Axisim to match once that's known.
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.
+
+Open points: pause does not make the Tracked Position unknown (see ticket 08); axicontrol sends `--dist` in inches while True Position is described in mm (Axisim adds the value as given); manual print-page checks for tickets 04 and 05 are pending.

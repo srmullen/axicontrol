@@ -2,7 +2,7 @@
 name: axicontrol-axisim-01-walking-skeleton
 description: 'Walking skeleton: axicontrol runs axisim for Check status via AXICONTROL_AXICLI_BIN'
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -40,3 +40,7 @@ This sets up the frame every later ticket builds on:
 ## Blocked by
 
 None (can start immediately).
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.

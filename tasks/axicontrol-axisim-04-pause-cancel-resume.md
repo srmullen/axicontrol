@@ -2,7 +2,7 @@
 name: axicontrol-axisim-04-pause-cancel-resume
 description: Axisim SIGINT pause/cancel writes a partial checkpoint and exits 1; res_plot resumes
 board: main
-lane: backlog
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-20"
 created-by: seanmullen
@@ -35,3 +35,9 @@ Pause, Resume and Cancel on the print page work end to end through axicontrol's 
 ## Blocked by
 
 - `axicontrol-axisim-03-plot-and-layers`
+
+## Execution Report
+
+Implemented on integration branch `axisim` (tip 0dc0cce), reviewed (Standards + Spec) and review findings fixed. `go vet ./...`, `go test ./...` and `go test -race ./internal/axisim/` pass.
+
+Not done: the manual check of Pause, Resume and Cancel on the print page against `axisim` needs a person.
