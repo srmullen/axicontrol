@@ -37,6 +37,10 @@ type modeHandler func(req deviceRequest) error
 // rejected as not simulated.
 var modes = map[string]modeHandler{
 	"sysinfo": sysinfo,
+	"toggle":  toggle,
+	"cycle":   cycle,
+	"align":   align,
+	"manual":  manual,
 }
 
 // deviceCall runs one axicli-style call: parse, dispatch to the mode's
