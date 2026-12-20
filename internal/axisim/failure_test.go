@@ -1,9 +1,12 @@
 package axisim_test
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDisconnectedDeviceCallsFailAsNotFound(t *testing.T) {
@@ -112,4 +115,35 @@ func TestSimCommandsAreNeverBlocked(t *testing.T) {
 	s.ok("sim", "hand-move", "--dx", "1", "--dy", "1")
 	s.ok("sim", "reconnect")
 	s.ok("sim", "reset")
+}
+
+func TestFailNextAfterMustBeAtLeastOne(t *testing.T) {
+	s := newSim(t)
+
+	r := s.run("sim", "fail-next", "--after", "0")
+
+	assert.NotEqual(t, 0, r.code, r.out)
+	assert.Contains(t, r.out, "--after")
+	s.ok("--mode", "toggle") // nothing was armed
+}
+
+func TestFailNextAfterFailsAResumedPlotPartway(t *testing.T) {
+	s := newSim(t)
+	s.env["AXISIM_UNIT_MS"] = "30"
+	ckpt := filepath.Join(t.TempDir(), "ckpt.svg")
+	r := s.interruptAfter(1, writeSVG(t, layeredSVG), "--mode", "plot", "-o", ckpt)
+	require.Equal(t, 1, r.code, r.out)
+	done := readCheckpoint(t, ckpt).UnitsDone
+	require.Less(t, done+1, 5, "room left to resume and fail partway")
+	s.env["AXISIM_UNIT_MS"] = "0"
+	s.ok("sim", "fail-next", "--after", "1", "--message", "lost steps")
+
+	r = s.run(ckpt, "--mode", "res_plot", "-o", ckpt)
+
+	assert.NotEqual(t, 0, r.code, r.out)
+	assert.Contains(t, r.out, "lost steps")
+	assert.Contains(t, r.out, fmt.Sprintf("%d of 5", done+1), "fails after exactly 1 more unit")
+	st := s.state()
+	assert.Equal(t, "up", st.Pen)
+	assert.Nil(t, st.Plot)
 }

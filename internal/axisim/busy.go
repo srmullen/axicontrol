@@ -20,8 +20,7 @@ func claimDevice(st *store) error {
 		if processAlive(s.Plot.PID) {
 			return fmt.Errorf("port busy: the AxiDraw is in use by a running plot of %s (pid %d)", s.Plot.File, s.Plot.PID)
 		}
-		s.Pen = PenUp
-		s.Plot = nil
+		s.endPlot()
 		return nil
 	})
 }

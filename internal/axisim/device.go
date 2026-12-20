@@ -38,14 +38,14 @@ type modeHandler func(req deviceRequest) error
 // modes maps each simulated --mode to its handler. A mode missing here is
 // rejected as not simulated.
 var modes = map[string]modeHandler{
-	"sysinfo":  sysinfo,
-	"toggle":   toggle,
-	"cycle":    cycle,
-	"align":    align,
-	"manual":   manual,
-	"plot":     plot,
-	"layers":   plot,
-	"res_plot": resPlot,
+	"sysinfo":   sysinfo,
+	"toggle":    toggle,
+	"cycle":     cycle,
+	"align":     align,
+	"manual":    manual,
+	modePlot:    plot,
+	modeLayers:  plot,
+	modeResPlot: resPlot,
 }
 
 // deviceCall runs one axicli-style call: parse, dispatch to the mode's

@@ -30,18 +30,18 @@ type checkpointProgress struct {
 // complete reports whether every unit was drawn.
 func (p checkpointProgress) complete() bool { return p.UnitsDone >= p.UnitsTotal }
 
-// writeCheckpoint writes job's checkpoint to its -o path (if any).
-func writeCheckpoint(job plotJob) error {
-	if job.outputFile == "" {
+// writeCheckpoint writes run's checkpoint to its -o path (if any).
+func writeCheckpoint(run plotRun) error {
+	if run.outputFile == "" {
 		return nil
 	}
-	data, err := encodeCheckpoint(job.source, checkpointProgress{
-		Scope: job.scope, File: job.file, UnitsDone: job.unitsDone, UnitsTotal: job.unitsTotal,
+	data, err := encodeCheckpoint(run.source, checkpointProgress{
+		Scope: run.scope, File: run.file, UnitsDone: run.unitsDone, UnitsTotal: run.unitsTotal,
 	})
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(job.outputFile, data, 0o644); err != nil {
+	if err := os.WriteFile(run.outputFile, data, 0o644); err != nil {
 		return fmt.Errorf("write checkpoint: %w", err)
 	}
 	return nil
@@ -60,7 +60,7 @@ func encodeCheckpoint(source []byte, p checkpointProgress) ([]byte, error) {
 	root.CreateAttr("xmlns:"+checkpointPrefix, checkpointNS)
 	el := etree.NewElement(checkpointPrefix + ":" + progressTag)
 	el.CreateAttr("mode", p.Scope.Mode)
-	if p.Scope.Mode == "layers" {
+	if p.Scope.layered() {
 		el.CreateAttr("layer", strconv.Itoa(p.Scope.Layer))
 	}
 	el.CreateAttr("file", p.File)
@@ -92,7 +92,7 @@ func decodeCheckpoint(data []byte) ([]byte, checkpointProgress, error) {
 	p.File = el.SelectAttrValue("file", "")
 	var err error
 	ints := map[string]*int{"units-done": &p.UnitsDone, "units-total": &p.UnitsTotal}
-	if p.Scope.Mode == "layers" {
+	if p.Scope.layered() {
 		ints["layer"] = &p.Scope.Layer
 	}
 	for name, dst := range ints {

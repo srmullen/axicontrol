@@ -98,3 +98,19 @@ func TestStalePlotIsResolvedAsInterruptedByTheNextDeviceCall(t *testing.T) {
 	assert.Equal(t, point{10, 0}, st.Origin)
 	assert.True(t, st.MotorsOn)
 }
+
+func TestSimResetDuringARunningPlotAbortsThePlot(t *testing.T) {
+	s := newSim(t)
+	done := startSlowPlot(t, s)
+
+	s.ok("sim", "reset")
+
+	r := <-done
+	assert.NotEqual(t, 0, r.code, r.out)
+	assert.Contains(t, r.out, "aborted")
+	st := s.state()
+	assert.Nil(t, st.Plot)
+	assert.False(t, st.MotorsOn, "the reset state is left alone")
+	assert.Equal(t, "up", st.Pen)
+	assert.Equal(t, point{}, st.TruePosition)
+}

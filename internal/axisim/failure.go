@@ -26,8 +26,8 @@ type pendingFailure struct {
 
 // guardDevice is checked by dispatch before a call that touches the
 // device. It fails the call while disconnected, and otherwise consumes a
-// pending fail-next: a plot given --after N gets it as req.failAfter, any
-// other call fails at once. Previews never reach it (see
+// pending fail-next: a plot (plot, layers or res_plot) given --after N
+// gets it as req.failAfter, any other call fails at once. Previews never reach it (see
 // call.touchesDevice).
 func guardDevice(req *deviceRequest) error {
 	var connected bool
@@ -50,7 +50,7 @@ func guardDevice(req *deviceRequest) error {
 		return errNotFound
 	case pending == nil:
 		return nil
-	case pending.After != nil && (req.call.mode == "plot" || req.call.mode == "layers"):
+	case pending.After != nil && req.call.plots():
 		req.failAfter = pending
 		return nil
 	default:
@@ -70,15 +70,17 @@ func simFailNext(st *store, args []string, stdout io.Writer) error {
 	if err := noArgs(fs.Args()); err != nil {
 		return err
 	}
-	if *after < 0 {
-		return errors.New("--after must not be negative")
-	}
 	f := &pendingFailure{Message: *msg}
 	fs.Visit(func(fl *flag.Flag) {
 		if fl.Name == "after" {
 			f.After = after
 		}
 	})
+	// At least one unit, so the plot leaves True Position away from the
+	// Origin.
+	if f.After != nil && *f.After < 1 {
+		return errors.New("--after must be at least 1")
+	}
 	if err := st.update(func(s *State) error {
 		s.FailNext = f
 		return nil
