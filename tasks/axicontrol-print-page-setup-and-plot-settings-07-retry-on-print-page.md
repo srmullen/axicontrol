@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-07-retry-on-print-page
 description: Retry a failed Pass from the print page with the current Plot Settings; /jobs becomes read-only history
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -27,3 +27,7 @@ Retrying a failed Pass moves to the print page's Current job section. The retry 
 ## Blocked by
 
 - axicontrol-print-page-setup-and-plot-settings-01-plot-settings-snapshot
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

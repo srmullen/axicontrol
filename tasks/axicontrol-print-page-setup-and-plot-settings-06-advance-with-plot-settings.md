@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-06-advance-with-plot-settings
 description: Advance uses the current Plot Settings, is blocked while motors are disabled, and warns about carriage alignment
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -36,3 +36,7 @@ Advance (start the next layer in a Layers-mode Job) carries the current Plot Set
 - axicontrol-print-page-setup-and-plot-settings-01-plot-settings-snapshot
 - axicontrol-print-page-setup-and-plot-settings-04-tracked-position-after-pass
 - axicontrol-print-page-setup-and-plot-settings-05-setup-during-layer-wait
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

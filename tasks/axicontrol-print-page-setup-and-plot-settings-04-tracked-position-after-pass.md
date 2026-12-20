@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-04-tracked-position-after-pass
 description: A completed Pass resets the tracked position; a failed or cancelled Pass blocks Move until Home
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -27,3 +27,7 @@ The tracked carriage position follows what happened to the last Pass. A Pass tha
 ## Blocked by
 
 - axicontrol-print-page-setup-and-plot-settings-03-setup-section
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

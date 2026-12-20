@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-02-preset-selector
 description: Choosing a Preset fills every Plot Settings input; edits show and record (modified)
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -28,3 +28,7 @@ Choosing a Preset in the Plot Settings section requests a server-rendered Plot S
 ## Blocked by
 
 - axicontrol-print-page-setup-and-plot-settings-01-plot-settings-snapshot
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

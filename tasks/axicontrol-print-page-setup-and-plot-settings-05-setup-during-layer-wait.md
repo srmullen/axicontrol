@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-05-setup-during-layer-wait
 description: Setup controls are allowed while a Layers-mode Job waits for the next layer and rejected while a Pass is running or paused
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -29,3 +29,7 @@ At the moment the device claim is held for a whole Job, including the wait betwe
 ## Blocked by
 
 - axicontrol-print-page-setup-and-plot-settings-03-setup-section
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

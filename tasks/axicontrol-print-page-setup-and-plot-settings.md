@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings
 description: Merge the testing panel into the print page as Setup controls, and replace Preset+overrides with fully populated Plot Settings that every action uses
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -130,3 +130,7 @@ The print page becomes the single place to set up and run a plot:
 
 - The default pen-down position in the existing preset-form defaults (40) is different from axicli's own default (30). Values used to come from axicli when no override was given. From now on the app's defaults are used explicitly, so check that these are the values the operator wants.
 - axicli treats wherever the carriage is when a run starts as its origin, and re-enabling motors sets a new zero wherever the carriage happens to be (ADR-0004). The guards for the wait between layers exist to keep each layer lined up with the previous ones, so keep that reasoning visible in code comments.
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.

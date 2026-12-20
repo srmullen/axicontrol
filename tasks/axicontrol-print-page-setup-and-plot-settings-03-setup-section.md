@@ -2,7 +2,7 @@
 name: axicontrol-print-page-setup-and-plot-settings-03-setup-section
 description: Move the Testing controls into a Setup section on the print page that uses the current Plot Settings; remove /testing
 board: main
-lane: todo
+lane: done
 tags: ready-for-agent
 created-at: "2026-12-19"
 created-by: seanmullen
@@ -31,3 +31,7 @@ Existing behaviour is kept: the device is claimed and released around each actio
 ## Blocked by
 
 - axicontrol-print-page-setup-and-plot-settings-01-plot-settings-snapshot
+
+## Execution Report
+
+Implemented on integration branch `print-page-setup-and-plot-settings` (tip 6cc1d5d), reviewed (Standards + Spec) and review findings fixed. `go test -race ./...` and `go vet ./...` pass.
