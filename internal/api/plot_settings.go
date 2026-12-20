@@ -189,3 +189,87 @@ func (s *Server) plotSettingsSourceFromForm(ctx context.Context, r *http.Request
 	}
 	return plotSettingsSource{PresetName: &preset.Name, Modified: preset.plotSettings != settings}, "", nil
 }
+
+// plotSettingsSectionView is what the print page's Plot Settings section
+// (print_plot_settings) renders: the Presets to choose from, the chosen
+// Preset (zero when none), whether the inputs differ from it, and the
+// values the inputs hold. printPageView embeds it so the full page and the
+// section's own re-render share one shape.
+type plotSettingsSectionView struct {
+	Presets        []presetView
+	PresetID       int64
+	PresetModified bool
+	PlotSettings   plotSettings
+}
+
+// handlePlotSettingsSection re-renders the print page's Plot Settings
+// section after the Preset selector changes. The request carries every
+// value on the page. Choosing a Preset fills every input with that Preset's
+// saved values (they are only ever read from the server, never stored
+// client-side); choosing "none" keeps the submitted values as they are.
+// When the submitted values can't be parsed there is nothing sensible to
+// re-render them from, so it answers 204 and htmx leaves the section alone.
+func (s *Server) handlePlotSettingsSection(w http.ResponseWriter, r *http.Request) {
+	view, ok := s.loadPlotSettingsSectionView(w, r)
+	if !ok {
+		return
+	}
+	if view.PresetID != 0 {
+		preset, err := s.loadPreset(r.Context(), view.PresetID)
+		if err != nil {
+			s.logger.Error("load preset failed", "error", err)
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		view.PlotSettings = preset.plotSettings
+		view.PresetModified = false
+	} else {
+		settings, err := parsePlotSettingsForm(r)
+		if err != nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		view.PlotSettings = settings
+	}
+	s.renderFragment(w, http.StatusOK, "print_plot_settings", printPageView{plotSettingsSectionView: view})
+}
+
+// handlePresetSelector re-renders only the Preset selector after a Plot
+// Settings input changes, so it can show the chosen Preset as "(modified)"
+// once the inputs no longer match its saved values. Only the selector is
+// swapped, so the inputs (and the operator's focus) are never reset.
+func (s *Server) handlePresetSelector(w http.ResponseWriter, r *http.Request) {
+	view, ok := s.loadPlotSettingsSectionView(w, r)
+	if !ok {
+		return
+	}
+	s.renderFragment(w, http.StatusOK, "print_preset_selector", printPageView{plotSettingsSectionView: view})
+}
+
+// loadPlotSettingsSectionView reads the Plot Settings section's state out
+// of the request: the Presets, the chosen Preset (an unknown or blank
+// preset_id means none), and whether the submitted values differ from the
+// chosen Preset's (values that don't parse count as differing). On failure
+// it has already written the error response.
+func (s *Server) loadPlotSettingsSectionView(w http.ResponseWriter, r *http.Request) (plotSettingsSectionView, bool) {
+	if err := r.ParseForm(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return plotSettingsSectionView{}, false
+	}
+	presets, err := s.loadPresets(r)
+	if err != nil {
+		s.logger.Error("load presets failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return plotSettingsSectionView{}, false
+	}
+	view := plotSettingsSectionView{Presets: presets}
+	id, _ := strconv.ParseInt(r.FormValue("preset_id"), 10, 64)
+	for _, p := range presets {
+		if p.ID == id {
+			view.PresetID = id
+			settings, err := parsePlotSettingsForm(r)
+			view.PresetModified = err != nil || settings != p.plotSettings
+		}
+	}
+	return view, true
+}

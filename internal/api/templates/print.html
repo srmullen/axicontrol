@@ -53,12 +53,10 @@
 {{define "print_plot_settings"}}
 <div id="plot-settings">
   <h2>Plot Settings</h2>
-  <label>Preset
-    <select name="preset_id">
-      <option value="">None</option>
-      {{range .Presets}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-    </select>
-  </label>
+  {{template "print_preset_selector" .}}
+  {{/* Editing any value re-renders only the selector, so it can show the
+       chosen Preset as "(modified)" without resetting the inputs. */}}
+  <div hx-get="/plot-settings/preset-selector" hx-trigger="change" hx-target="#preset-selector" hx-swap="outerHTML" hx-include="#plot-settings">
   {{range .PlotSettings.Fields}}
   <label>{{.Label}} <input type="number" name="{{.Name}}" value="{{.Value}}" required></label>
   {{end}}
@@ -68,7 +66,19 @@
       <option value="true"{{if .PlotSettings.ConstSpeed}} selected{{end}}>on</option>
     </select>
   </label>
+  </div>
 </div>
+{{end}}
+
+{{/* Choosing a Preset re-renders the whole Plot Settings section from the
+     server with that Preset's values; "none" keeps the current values. */}}
+{{define "print_preset_selector"}}
+<label id="preset-selector">Preset
+  <select name="preset_id" hx-get="/plot-settings" hx-trigger="change" hx-target="#plot-settings" hx-swap="outerHTML" hx-include="#plot-settings">
+    <option value="">None</option>
+    {{range .Presets}}<option value="{{.ID}}"{{if eq .ID $.PresetID}} selected{{end}}>{{.Name}}{{if and (eq .ID $.PresetID) $.PresetModified}} (modified){{end}}</option>{{end}}
+  </select>
+</label>
 {{end}}
 
 {{define "plot_settings_summary"}}

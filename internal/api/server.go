@@ -113,6 +113,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /uploads/{id}/layers/{number}/content", s.handleUploadLayerContent)
 	s.mux.HandleFunc("DELETE /uploads/{id}", s.handleDeleteUpload)
 
+	s.mux.HandleFunc("GET /plot-settings", s.handlePlotSettingsSection)
+	s.mux.HandleFunc("GET /plot-settings/preset-selector", s.handlePresetSelector)
+
 	s.mux.HandleFunc("GET /jobs", s.handleListJobs)
 	s.mux.HandleFunc("POST /jobs/dry-run", s.handleDryRun)
 	s.mux.HandleFunc("GET /jobs/{id}/row", s.handleShowJobRow)

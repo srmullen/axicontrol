@@ -253,3 +253,65 @@ func TestDryRunRejectsInvalidPlotSetting(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "Pen up delay is required")
 }
+
+// plotSettingsFragment requests the print page's Plot Settings fragment the
+// way the Preset selector and the inputs do: with every value currently on
+// the page (form) as the query string.
+func plotSettingsFragment(t *testing.T, s *Server, path string, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, path+"?"+form.Encode(), nil)
+	s.ServeHTTP(rr, req)
+	return rr
+}
+
+// createBoldPreset saves a Preset whose values all differ from the
+// defaults, returning its id.
+func createBoldPreset(t *testing.T, s *Server) int64 {
+	t.Helper()
+	form := url.Values{
+		"name":           {"bold"},
+		"speed_pendown":  {"15"},
+		"speed_penup":    {"80"},
+		"accel":          {"90"},
+		"pen_pos_down":   {"30"},
+		"pen_pos_up":     {"65"},
+		"pen_rate_lower": {"40"},
+		"pen_rate_raise": {"45"},
+		"pen_delay_down": {"100"},
+		"pen_delay_up":   {"120"},
+		"const_speed":    {"on"},
+	}
+	rr := doForm(t, s, http.MethodPost, "/presets", form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	return firstPresetID(t, rr.Body.String())
+}
+
+func TestChoosingPresetFillsEveryPlotSettingsInput(t *testing.T) {
+	s := newTestServer(t)
+	presetID := createBoldPreset(t, s)
+
+	form := plotSettingsValues()
+	form.Set("preset_id", itoa(presetID))
+	rr := plotSettingsFragment(t, s, "/plot-settings", form)
+	require.Equal(t, http.StatusOK, rr.Code)
+	body := rr.Body.String()
+
+	require.Contains(t, body, `id="plot-settings"`)
+	for name, want := range map[string]string{
+		"speed_pendown":  "15",
+		"speed_penup":    "80",
+		"accel":          "90",
+		"pen_pos_down":   "30",
+		"pen_pos_up":     "65",
+		"pen_rate_lower": "40",
+		"pen_rate_raise": "45",
+		"pen_delay_down": "100",
+		"pen_delay_up":   "120",
+	} {
+		require.Contains(t, body, `name="`+name+`" value="`+want+`"`, "input %s must hold the Preset's value", name)
+	}
+	require.Contains(t, body, `<option value="true" selected>on</option>`)
+	require.Contains(t, body, `<option value="`+itoa(presetID)+`" selected>bold</option>`)
+	require.NotContains(t, body, "(modified)")
+}

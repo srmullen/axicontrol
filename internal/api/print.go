@@ -29,8 +29,7 @@ import (
 type printPageView struct {
 	Upload       uploadView
 	Layers       []layerView
-	Presets      []presetView
-	PlotSettings plotSettings
+	plotSettingsSectionView
 	Job          *printJobStatusView
 	BusyJob      *jobRowView
 	FormError    string
@@ -248,8 +247,10 @@ func (s *Server) loadPrintPageView(r *http.Request, upload uploadView, formErr s
 	return printPageView{
 		Upload:       upload,
 		Layers:       buildLayerViews(layers),
-		Presets:      presets,
-		PlotSettings: defaultPlotSettings(),
+		plotSettingsSectionView: plotSettingsSectionView{
+			Presets:      presets,
+			PlotSettings: defaultPlotSettings(),
+		},
 		Job:          jobView,
 		BusyJob:      busyJob,
 		FormError:    formErr,
