@@ -69,7 +69,7 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 		handler, ok := modes[c.mode]
 		if !ok {
 			err = notSimulated("--mode %s", c.mode)
-		} else {
+		} else if err = claimUnlessPreview(st, c); err == nil {
 			err = handler(deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout})
 		}
 	}
@@ -81,6 +81,15 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 	default:
 		return fail(stderr, exitFailed, "%v", err), err.Error()
 	}
+}
+
+// claimUnlessPreview runs the busy guard for every device call except a
+// preview, which never touches the device and is never refused as busy.
+func claimUnlessPreview(st *store, c call) error {
+	if c.preview {
+		return nil
+	}
+	return claimDevice(st)
 }
 
 func sysinfo(req deviceRequest) error {
