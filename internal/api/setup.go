@@ -19,6 +19,49 @@ type setupView struct {
 	PositionUnknown bool
 	Output          string
 	Error           string
+
+	// AdvanceWarnings, set only on a Setup action's response while a
+	// layers-mode Job waits for its next layer, refreshes the warnings next
+	// to that Job's Advance button out of band: motors and position are
+	// exactly what Setup actions change.
+	AdvanceWarnings *advanceWarningsView
+}
+
+// advanceWarningsView holds the warnings shown next to Advance while a
+// layers-mode Job waits between layers. They exist to keep the next layer
+// lined up with the ones already plotted: axicli treats wherever the
+// carriage is when a run starts as its origin, and re-enabling motors sets a
+// new zero wherever the carriage happens to be (ADR-0004). Neither warning
+// homes anything — Advance never homes the carriage by itself.
+type advanceWarningsView struct {
+	// MotorsDisabled: the carriage may be pushed around by hand now, so it
+	// has to go back to the home corner by hand before the motors are
+	// re-enabled, or the new zero (and the next layer) will be off.
+	MotorsDisabled bool
+	// PositionUnknown/CarriageX/CarriageY: where the next layer will start
+	// from. An unknown position counts as "not at home".
+	PositionUnknown bool
+	CarriageX       float64
+	CarriageY       float64
+	OOB             bool
+}
+
+// NotAtHome reports whether the next layer would start somewhere other than
+// the tracked (0, 0) — including when the position is unknown.
+func (v advanceWarningsView) NotAtHome() bool {
+	return v.PositionUnknown || v.CarriageX != 0 || v.CarriageY != 0
+}
+
+// currentAdvanceWarnings reads the tracked motor/position state into the
+// warnings shown next to Advance.
+func (s *Server) currentAdvanceWarnings() advanceWarningsView {
+	v := s.currentSetupView("", "")
+	return advanceWarningsView{
+		MotorsDisabled:  v.MotorsDisabled,
+		PositionUnknown: v.PositionUnknown,
+		CarriageX:       v.CarriageX,
+		CarriageY:       v.CarriageY,
+	}
 }
 
 // motorsDisabledMessage explains why Move/Home were rejected: both assume
@@ -70,7 +113,16 @@ func (s *Server) currentSetupView(output, errMsg string) setupView {
 // Settings inputs live in their own block, so a Setup action never resets
 // them.
 func (s *Server) renderSetupSection(w http.ResponseWriter, output, errMsg string) {
-	s.renderFragment(w, http.StatusOK, "print_setup", s.currentSetupView(output, errMsg))
+	view := s.currentSetupView(output, errMsg)
+	s.printMu.Lock()
+	awaiting := s.awaitingNextPass
+	s.printMu.Unlock()
+	if awaiting {
+		warnings := s.currentAdvanceWarnings()
+		warnings.OOB = true
+		view.AdvanceWarnings = &warnings
+	}
+	s.renderFragment(w, http.StatusOK, "print_setup", view)
 }
 
 // requireMotorsEnabled reports whether Move/Home may proceed. It's checked

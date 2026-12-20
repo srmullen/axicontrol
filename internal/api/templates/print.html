@@ -124,6 +124,19 @@
     <button type="submit" {{if .MotorsDisabled}}disabled{{end}}>Move</button>
   </form>
 </div>
+{{with .AdvanceWarnings}}{{template "advance_warnings" .}}{{end}}
+{{end}}
+
+{{/* advance_warnings sits next to Advance while a layers-mode Job waits
+     between layers. Setup action responses re-send it out of band, since
+     they're what change motors and position. Both warnings exist to keep
+     the next layer aligned (ADR-0004); neither blocks or homes anything —
+     only disabled motors block Advance, in the handler. */}}
+{{define "advance_warnings"}}
+<div id="advance-warnings"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  {{if .MotorsDisabled}}<p class="warning">Motors are disabled: push the carriage back to the home corner by hand before re-enabling the motors &mdash; re-enabling sets a new zero wherever the carriage is. Advance is blocked until the motors are enabled.</p>{{end}}
+  {{if .NotAtHome}}<p class="warning">The carriage isn't at home ({{if .PositionUnknown}}tracked position unknown{{else}}tracked position ({{.CarriageX}}, {{.CarriageY}}) in{{end}}) &mdash; the next layer will start from there.</p>{{end}}
+</div>
 {{end}}
 
 {{define "plot_settings_summary"}}
@@ -153,6 +166,7 @@
     <p>Next: layer {{.NextLayer.Number}}{{if .NextLayer.Labels}} — {{.NextLayer.Labels}}{{end}}</p>
     <img src="{{.NextLayerPreviewSrc}}" alt="Layer {{.NextLayer.Number}} preview" class="upload-preview-image">
     {{end}}
+    {{template "advance_warnings" .AdvanceWarnings}}
     <button hx-post="/jobs/{{.ID}}/advance" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Advance to next pass</button>
   </div>
   {{else}}

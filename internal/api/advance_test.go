@@ -115,3 +115,100 @@ func TestAdvanceRejectsInvalidPlotSettingOnPrintPage(t *testing.T) {
 		return strings.Contains(printStatus(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
 }
+
+func TestAdvanceRejectedWhileMotorsDisabled(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+	calls := recordAxicli(s)
+	require.Equal(t, http.StatusOK, postSetup(t, s, "/setup/disable-xy", nil).Code)
+
+	rr := advanceFromPrintPage(t, s, jobID, plotSettingsValues())
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "motors are disabled")
+	require.Contains(t, rr.Body.String(), "awaiting-next-pass")
+	require.Contains(t, postJob(t, s, jobID, "advance").Body.String(), "motors are disabled")
+	require.Empty(t, passCalls(calls()), "no Pass may start while motors are disabled")
+
+	enableMotors(t, s)
+	require.Equal(t, http.StatusOK, advanceFromPrintPage(t, s, jobID, plotSettingsValues()).Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+	requireNoHomeCommand(t, calls())
+}
+
+const (
+	wantReturnHomeWarning = "push the carriage back to the home corner by hand before re-enabling the motors"
+	wantNotAtHomeWarning  = "the next layer will start from there"
+)
+
+func TestMotorsDisabledWarningAppearsDuringLayerWait(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+	recordAxicli(s)
+	require.NotContains(t, printPage(t, s, fileID).Body.String(), wantReturnHomeWarning)
+
+	// Disabling from Setup updates the warning next to Advance too.
+	rr := postSetup(t, s, "/setup/disable-xy", nil)
+	require.Contains(t, rr.Body.String(), `id="advance-warnings" hx-swap-oob="true"`)
+	require.Contains(t, rr.Body.String(), wantReturnHomeWarning)
+	require.Contains(t, printPage(t, s, fileID).Body.String(), wantReturnHomeWarning)
+	require.Contains(t, printStatus(t, s, jobID), wantReturnHomeWarning)
+
+	rr = postSetup(t, s, "/setup/enable-xy", nil)
+	require.Contains(t, rr.Body.String(), `id="advance-warnings" hx-swap-oob="true"`)
+	require.NotContains(t, rr.Body.String(), wantReturnHomeWarning)
+	require.NotContains(t, printStatus(t, s, jobID), wantReturnHomeWarning)
+}
+
+func TestSetupActionOutsideLayerWaitSendsNoAdvanceWarnings(t *testing.T) {
+	s := newTestServer(t)
+	recordAxicli(s)
+	rr := postSetup(t, s, "/setup/disable-xy", nil)
+	require.NotContains(t, rr.Body.String(), "advance-warnings")
+}
+
+func TestNotAtHomeWarningShownButAdvanceStillRuns(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+	require.NotContains(t, printStatus(t, s, jobID), wantNotAtHomeWarning, "a completed Pass leaves the carriage at (0, 0)")
+
+	calls := recordAxicli(s)
+	rr := postSetup(t, s, "/setup/move", url.Values{"x": {"3"}, "y": {"4"}})
+	require.Contains(t, rr.Body.String(), `id="advance-warnings" hx-swap-oob="true"`)
+	require.Contains(t, rr.Body.String(), wantNotAtHomeWarning)
+	status := printStatus(t, s, jobID)
+	require.Contains(t, status, wantNotAtHomeWarning)
+	require.Contains(t, status, "(3, 4)")
+
+	require.Equal(t, http.StatusOK, advanceFromPrintPage(t, s, jobID, plotSettingsValues()).Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Len(t, passCalls(calls()), 1)
+	requireNoHomeCommand(t, calls())
+}
+
+func TestUnknownPositionCountsAsNotAtHomeForAdvance(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	failFirstAxicliCall(s)
+
+	jobID := firstPrintJobID(t, submitJob(t, s, fileID, url.Values{"preset_id": {itoa(presetID)}, "mode": {"layers"}}).Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, http.StatusOK, retryFromPrintPage(t, s, jobID, plotSettingsValues()).Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "awaiting-next-pass")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// The failed attempt left the position unknown, and only Home or Enable
+	// motors makes it known again.
+	status := printStatus(t, s, jobID)
+	require.Contains(t, status, wantNotAtHomeWarning)
+	require.Contains(t, status, "unknown")
+}

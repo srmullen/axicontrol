@@ -94,6 +94,9 @@ type printJobStatusView struct {
 	FinishedLayer *layerView
 	NextLayer     *layerView
 
+	// AdvanceWarnings is shown next to Advance while awaiting-next-pass.
+	AdvanceWarnings advanceWarningsView
+
 	// Error is why the last action on this card (e.g. Advance) was
 	// rejected, shown inside the card itself.
 	Error string
@@ -139,6 +142,7 @@ func (s *Server) buildPrintJobStatusView(ctx context.Context, row jobRowView) (p
 		return printJobStatusView{}, err
 	}
 	views := buildLayerViews(layers)
+	view.AdvanceWarnings = s.currentAdvanceWarnings()
 	view.FinishedLayer = findLayerViewPtr(views, row.PrevLayerNumber)
 	view.NextLayer = findLayerViewPtr(views, row.LayerNumber)
 	return view, nil
