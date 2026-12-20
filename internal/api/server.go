@@ -66,7 +66,7 @@ type Server struct {
 	// httpClient delivers outbound webhook POSTs (ADR-0006, ADR-0011).
 	httpClient *http.Client
 
-	// posMu guards carriageX/carriageY/motorsDisabled: axicontrol's own
+	// posMu guards carriageX/carriageY/motorsDisabled/positionUnknown: axicontrol's own
 	// best-effort, in-memory tracking of the AxiDraw carriage's position and
 	// XY motor power state (ADR-0004), shown and used by the print page's Setup section.
 	// carriageX/Y are zeroed at process start and whenever walk_home or
@@ -77,8 +77,9 @@ type Server struct {
 	// positionUnknown is set when a Pass fails or is cancelled mid-plot
 	// (the carriage stopped wherever axicli was interrupted, so carriageX/Y
 	// no longer describe it) and cleared by walk_home or enable_xy, the
-	// reference points that give a known zero again. A completed Pass
-	// zeroes carriageX/Y instead: axicli ends every Pass back at its origin.
+	// reference points that give a known zero again. A completed Pass is
+	// one too: axicli ends every Pass back at its origin, so it zeroes
+	// carriageX/Y and clears positionUnknown (see setCarriageAtHome).
 	posMu                sync.Mutex
 	carriageX, carriageY float64
 	motorsDisabled       bool

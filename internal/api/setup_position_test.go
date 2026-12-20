@@ -170,3 +170,40 @@ func TestHomeAfterFailedPassLetsMoveWorkFromHome(t *testing.T) {
 		})
 	}
 }
+
+func TestRetriedPassThatCompletesMakesPositionKnownAtHome(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	moveCarriageTo(t, s, "3", "4")
+
+	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
+		return []byte("motor fault"), errors.New("exit status 1")
+	}
+	rr := submitJob(t, s, fileID, nil)
+	require.Equal(t, http.StatusOK, rr.Code)
+	jobID := firstPrintJobID(t, rr.Body.String())
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "failed")
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Contains(t, printPage(t, s, fileID).Body.String(), "Tracked carriage position: unknown")
+
+	calls := recordAxicli(s)
+	require.Equal(t, http.StatusOK, retryFromPrintPage(t, s, jobID, plotSettingsValues()).Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(jobRow(t, s, jobID), "complete")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	body := printPage(t, s, fileID).Body.String()
+	require.Contains(t, body, "Tracked carriage position: (0, 0)")
+	require.NotContains(t, body, "carriage could be anywhere")
+
+	rr = postSetup(t, s, "/setup/move", url.Values{"x": {"2"}, "y": {"1"}})
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.NotContains(t, rr.Body.String(), "carriage position is unknown")
+	require.Contains(t, rr.Body.String(), "Tracked carriage position: (2, 1)")
+	moves := calls()[1:] // calls()[0] is the retried Pass
+	require.Len(t, moves, 2)
+	// Deltas are measured from the completed Pass's (0, 0).
+	requireSetupArgs(t, moves[0], "--mode", "manual", "--manual_cmd", "walk_x", "--dist", "2")
+	requireSetupArgs(t, moves[1], "--mode", "manual", "--manual_cmd", "walk_y", "--dist", "1")
+}

@@ -285,13 +285,7 @@ func (s *Server) handleSetupDisableXY(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSetupEnableXY(w http.ResponseWriter, r *http.Request) {
 	s.handleSetupSimple(
 		func(opts []string) []string { return manualCmdArgs("enable_xy", s.devicePath, opts) },
-		func() {
-			s.posMu.Lock()
-			s.motorsDisabled = false
-			s.positionUnknown = false
-			s.carriageX, s.carriageY = 0, 0
-			s.posMu.Unlock()
-		},
+		func() { s.setCarriageAtHome(true) },
 	)(w, r)
 }
 
@@ -304,12 +298,7 @@ func (s *Server) handleSetupWalkHome(w http.ResponseWriter, r *http.Request) {
 	}
 	s.handleSetupSimple(
 		func(opts []string) []string { return manualCmdArgs("walk_home", s.devicePath, opts) },
-		func() {
-			s.posMu.Lock()
-			s.positionUnknown = false
-			s.carriageX, s.carriageY = 0, 0
-			s.posMu.Unlock()
-		},
+		func() { s.setCarriageAtHome(false) },
 	)(w, r)
 }
 
@@ -392,16 +381,31 @@ func (s *Server) handleSetupMove(w http.ResponseWriter, r *http.Request) {
 	s.renderSetupSection(w, output.String(), "")
 }
 
+// setCarriageAtHome records that the carriage is at a known zero again —
+// one of the reference points the hardware gives (ADR-0004): walk_home,
+// enable_xy, or a completed Pass. The tracked position becomes (0, 0) and
+// is no longer unknown. motorsEnabled additionally records that the XY
+// motors are known to be energized (enable_xy, a completed Pass); walk_home
+// leaves the recorded motor state alone.
+func (s *Server) setCarriageAtHome(motorsEnabled bool) {
+	s.posMu.Lock()
+	s.carriageX, s.carriageY = 0, 0
+	s.positionUnknown = false
+	if motorsEnabled {
+		s.motorsDisabled = false
+	}
+	s.posMu.Unlock()
+}
+
 // markCarriageHome records that a Pass completed. axicli finishes every
 // Pass by walking the carriage back to the origin it started from (ADR-0004:
 // where the motors were last enabled/homed), so the tracked position is
-// (0, 0) again regardless of where the operator jogged it beforehand.
-// Plotting also energizes the XY motors and leaves them on, so the motors
-// are known to be enabled afterwards — which is what lets a layers-mode Job
-// Advance without an extra "Enable motors" click (see handleAdvanceJob).
+// (0, 0) again regardless of where the operator jogged it beforehand — and
+// known again even if an earlier Pass had left it unknown (a retried Pass
+// that completes ends at that same origin). Plotting also energizes the XY
+// motors and leaves them on, so the motors are known to be enabled
+// afterwards — which is what lets a layers-mode Job Advance without an
+// extra "Enable motors" click (see handleAdvanceJob).
 func (s *Server) markCarriageHome() {
-	s.posMu.Lock()
-	s.carriageX, s.carriageY = 0, 0
-	s.motorsDisabled = false
-	s.posMu.Unlock()
+	s.setCarriageAtHome(true)
 }

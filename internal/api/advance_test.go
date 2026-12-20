@@ -192,7 +192,7 @@ func TestNotAtHomeWarningShownButAdvanceStillRuns(t *testing.T) {
 	requireNoHomeCommand(t, calls())
 }
 
-func TestUnknownPositionCountsAsNotAtHomeForAdvance(t *testing.T) {
+func TestRetriedLayerThatCompletesLeavesCarriageAtHomeForAdvance(t *testing.T) {
 	s := newTestServer(t)
 	fileID, presetID := seedLayeredFileAndPreset(t, s)
 	failFirstAxicliCall(s)
@@ -206,9 +206,9 @@ func TestUnknownPositionCountsAsNotAtHomeForAdvance(t *testing.T) {
 		return strings.Contains(printStatus(t, s, jobID), "awaiting-next-pass")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	// The failed attempt left the position unknown, and only Home or Enable
-	// motors makes it known again.
+	// The failed attempt left the position unknown, but the retried layer
+	// completed, ending back at its origin: the position is (0, 0) again.
 	status := printStatus(t, s, jobID)
-	require.Contains(t, status, wantNotAtHomeWarning)
-	require.Contains(t, status, "unknown")
+	require.NotContains(t, status, wantNotAtHomeWarning)
+	require.NotContains(t, status, "unknown")
 }
