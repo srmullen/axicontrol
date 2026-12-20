@@ -115,6 +115,7 @@
   <p>Status: {{.Status}}
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </p>
+  {{if eq .Status "failed"}}<button hx-post="/jobs/{{.ID}}/retry" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Retry</button>{{end}}
 </div>
 {{end}}
 

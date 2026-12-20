@@ -282,9 +282,7 @@ func TestJobRetryAfterFailureRunsFresh(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "failed")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {
@@ -344,9 +342,7 @@ func TestJobRetryRejectedWhenNotFailed(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
 	require.Equal(t, http.StatusConflict, rr.Code)
 }
 
@@ -740,9 +736,7 @@ func TestJobLayersModeFailedPassCanBeRetriedThenAdvanced(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "failed")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {

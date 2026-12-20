@@ -27,14 +27,14 @@ import (
 // layer chosen) on a fresh page load, populated from the request on the
 // preview fragment's own reload (handleUploadPreview).
 type printPageView struct {
-	Upload       uploadView
-	Layers       []layerView
+	Upload uploadView
+	Layers []layerView
 	plotSettingsSectionView
-	Job          *printJobStatusView
-	BusyJob      *jobRowView
-	FormError    string
-	Mode         string
-	LayerNumber  *int
+	Job         *printJobStatusView
+	BusyJob     *jobRowView
+	FormError   string
+	Mode        string
+	LayerNumber *int
 }
 
 // PreviewSrc is the <img> source the live-preview area should show: the
@@ -245,15 +245,15 @@ func (s *Server) loadPrintPageView(r *http.Request, upload uploadView, formErr s
 	}
 
 	return printPageView{
-		Upload:       upload,
-		Layers:       buildLayerViews(layers),
+		Upload: upload,
+		Layers: buildLayerViews(layers),
 		plotSettingsSectionView: plotSettingsSectionView{
 			Presets:      presets,
 			PlotSettings: defaultPlotSettings(),
 		},
-		Job:          jobView,
-		BusyJob:      busyJob,
-		FormError:    formErr,
+		Job:       jobView,
+		BusyJob:   busyJob,
+		FormError: formErr,
 	}, nil
 }
 
