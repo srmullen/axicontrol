@@ -15,6 +15,11 @@ build: ## Compile the axicontrold and axisim binaries into ./bin
 run: ## Run the service locally (override port: make run PORT=9090)
 	AXICONTROL_PORT=$(PORT) go run ./cmd/axicontrold
 
+.PHONY: run-sim
+run-sim: ## Run the service locally against the simulated AxiDraw (axisim)
+	go build -o bin/axisim ./cmd/axisim
+	AXICONTROL_PORT=$(PORT) AXICONTROL_AXICLI_BIN=$(CURDIR)/bin/axisim go run ./cmd/axicontrold
+
 .PHONY: test
 test: ## Run the Go test suite
 	go test ./...
