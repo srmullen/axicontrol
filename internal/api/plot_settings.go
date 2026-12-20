@@ -66,6 +66,37 @@ var plotSettingsIntFields = []plotSettingsIntField{
 
 const constSpeedLabel = "Constant speed"
 
+// plotSettingsColumns lists the database columns that hold a Plot Settings
+// snapshot, in plotSettingsIntFields order then const_speed — each integer
+// field's column shares its form name. prefix qualifies every column (e.g.
+// "p." for an aliased table).
+func plotSettingsColumns(prefix string) []string {
+	cols := make([]string, 0, len(plotSettingsIntFields)+1)
+	for _, f := range plotSettingsIntFields {
+		cols = append(cols, prefix+f.Name)
+	}
+	return append(cols, prefix+"const_speed")
+}
+
+// columnValues returns p's values in plotSettingsColumns order, for an
+// INSERT or UPDATE.
+func (p plotSettings) columnValues() []any {
+	vals := make([]any, 0, len(plotSettingsIntFields)+1)
+	for _, f := range plotSettingsIntFields {
+		vals = append(vals, *f.ptr(&p))
+	}
+	return append(vals, p.ConstSpeed)
+}
+
+// scanDest returns Scan destinations into p, in plotSettingsColumns order.
+func (p *plotSettings) scanDest() []any {
+	dest := make([]any, 0, len(plotSettingsIntFields)+1)
+	for _, f := range plotSettingsIntFields {
+		dest = append(dest, f.ptr(p))
+	}
+	return append(dest, &p.ConstSpeed)
+}
+
 // plotSettingsFieldView is one integer field's rendering data.
 type plotSettingsFieldView struct {
 	Name  string

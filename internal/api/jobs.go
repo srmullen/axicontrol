@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/srmullen/axicontrol/internal/svg"
 )
@@ -77,12 +78,10 @@ type passSummary struct {
 }
 
 // passSummaryColumns are the passes columns scanPassSummary reads, in order.
-const passSummaryColumns = `p.id, p.sequence_index, p.status, p.output, p.layer_number,
-	p.speed_pendown, p.speed_penup, p.accel, p.pen_pos_down, p.pen_pos_up,
-	p.pen_rate_lower, p.pen_rate_raise, p.pen_delay_down, p.pen_delay_up, p.const_speed,
-	p.preset_name, p.plot_settings_modified`
+var passSummaryColumns = `p.id, p.sequence_index, p.status, p.output, p.layer_number, ` +
+	strings.Join(plotSettingsColumns("p."), ", ") + `, p.preset_name, p.plot_settings_modified`
 
-const passSummaryQuery = `SELECT ` + passSummaryColumns + `
+var passSummaryQuery = `SELECT ` + passSummaryColumns + `
 	FROM passes p WHERE p.job_id = ? ORDER BY p.sequence_index`
 
 // scanPassSummary scans passSummaryColumns, preceded by any extra
@@ -91,11 +90,9 @@ func scanPassSummary(row interface{ Scan(...any) error }, extra ...any) (passSum
 	var p passSummary
 	var layerNumber sql.NullInt64
 	var presetName sql.NullString
-	ps := &p.Settings
-	dest := append(extra, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &layerNumber,
-		&ps.SpeedPendown, &ps.SpeedPenup, &ps.Accel, &ps.PenPosDown, &ps.PenPosUp,
-		&ps.PenRateLower, &ps.PenRateRaise, &ps.PenDelayDown, &ps.PenDelayUp, &ps.ConstSpeed,
-		&presetName, &p.Source.Modified)
+	dest := append(extra, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &layerNumber)
+	dest = append(dest, p.Settings.scanDest()...)
+	dest = append(dest, &presetName, &p.Source.Modified)
 	if err := row.Scan(dest...); err != nil {
 		return passSummary{}, err
 	}
@@ -404,16 +401,13 @@ func (s *Server) setPassStatus(ctx context.Context, id int64, status, output str
 // page's current Plot Settings just before it runs, so a bad value can be
 // fixed before retrying.
 func (s *Server) setPassPlotSettings(ctx context.Context, id int64, settings plotSettings, source plotSettingsSource) error {
+	args := append(settings.columnValues(), source.PresetName, source.Modified, id)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE passes SET
-			speed_pendown = ?, speed_penup = ?, accel = ?, pen_pos_down = ?, pen_pos_up = ?,
-			pen_rate_lower = ?, pen_rate_raise = ?, pen_delay_down = ?, pen_delay_up = ?, const_speed = ?,
+		`UPDATE passes SET `+strings.Join(plotSettingsColumns(""), " = ?, ")+` = ?,
 			preset_name = ?, plot_settings_modified = ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		WHERE id = ?`,
-		settings.SpeedPendown, settings.SpeedPenup, settings.Accel, settings.PenPosDown, settings.PenPosUp,
-		settings.PenRateLower, settings.PenRateRaise, settings.PenDelayDown, settings.PenDelayUp, settings.ConstSpeed,
-		source.PresetName, source.Modified, id)
+		args...)
 	return err
 }
 
@@ -551,6 +545,13 @@ func passLayerNumbersFor(layerNumbers []int) []*int {
 	return numbers
 }
 
+// insertPassQuery inserts one pending Pass with its Plot Settings snapshot
+// and source; its arguments are job_id, sequence_index, layer_number, the
+// plotSettings.columnValues, preset_name and plot_settings_modified.
+var insertPassQuery = `INSERT INTO passes (job_id, sequence_index, status, layer_number, ` +
+	strings.Join(plotSettingsColumns(""), ", ") + `, preset_name, plot_settings_modified)
+	VALUES (?, ?, 'pending', ?` + strings.Repeat(", ?", len(plotSettingsIntFields)+1) + `, ?, ?)`
+
 // insertJobAndPasses creates a Job of the given mode and one Pass per entry
 // in layerNumbers, in order (layerNumbers is ignored for whole mode, which
 // always gets exactly one Pass with no layer number). Every Pass starts with
@@ -574,15 +575,9 @@ func (s *Server) insertJobAndPasses(ctx context.Context, fileID int64, mode stri
 
 	var firstPassID int64
 	for i, layerNumber := range passLayerNumbersFor(layerNumbers) {
-		res, err = tx.ExecContext(ctx, `INSERT INTO passes (job_id, sequence_index, status, layer_number,
-			speed_pendown, speed_penup, accel, pen_pos_down, pen_pos_up,
-			pen_rate_lower, pen_rate_raise, pen_delay_down, pen_delay_up, const_speed,
-			preset_name, plot_settings_modified)
-			VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			jobID, i, layerNumber,
-			settings.SpeedPendown, settings.SpeedPenup, settings.Accel, settings.PenPosDown, settings.PenPosUp,
-			settings.PenRateLower, settings.PenRateRaise, settings.PenDelayDown, settings.PenDelayUp, settings.ConstSpeed,
-			source.PresetName, source.Modified)
+		args := append([]any{jobID, i, layerNumber}, settings.columnValues()...)
+		args = append(args, source.PresetName, source.Modified)
+		res, err = tx.ExecContext(ctx, insertPassQuery, args...)
 		if err != nil {
 			return 0, err
 		}
