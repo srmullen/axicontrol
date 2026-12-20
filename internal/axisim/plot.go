@@ -109,7 +109,11 @@ func runPlot(req deviceRequest, job plotJob) error {
 	}
 	_, _ = fmt.Fprintf(req.out, "axisim: plotting %s: %d of %d units to go\n", job.file, job.unitsTotal-job.unitsDone, job.unitsTotal)
 
+	startDone := job.unitsDone
 	for job.unitsDone < job.unitsTotal {
+		if f := req.failAfter; f != nil && job.unitsDone-startDone >= *f.After {
+			return failPlot(req, job, f.Message)
+		}
 		time.Sleep(req.env.unitDuration)
 		i := job.unitsDone
 		if err := req.st.update(func(s *State) error {
@@ -141,6 +145,19 @@ func finishPlot(req deviceRequest, job plotJob) error {
 	}
 	_, err := fmt.Fprintf(req.out, "axisim: plot complete (%d units)\n", job.unitsTotal)
 	return err
+}
+
+// failPlot ends a plot that a fail-next --after stopped partway: pen up,
+// the carriage left where the last unit put it, running plot cleared.
+func failPlot(req deviceRequest, job plotJob, msg string) error {
+	if err := req.st.update(func(s *State) error {
+		s.Pen = PenUp
+		s.Plot = nil
+		return nil
+	}); err != nil {
+		return err
+	}
+	return fmt.Errorf("%s (after %d of %d units)", msg, job.unitsDone, job.unitsTotal)
 }
 
 // unitPoint is where unit i leaves the carriage: a made-up but

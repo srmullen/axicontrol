@@ -27,6 +27,8 @@ type deviceRequest struct {
 	st   *store
 	env  env
 	out  io.Writer
+	// failAfter is a fail-next --after N consumed by this plot call, or nil.
+	failAfter *pendingFailure
 }
 
 // modeHandler simulates one --mode. A returned error fails the call
@@ -70,7 +72,10 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 		if !ok {
 			err = notSimulated("--mode %s", c.mode)
 		} else {
-			err = handler(deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout})
+			req := deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout}
+			if err = guardDevice(&req); err == nil {
+				err = handler(req)
+			}
 		}
 	}
 	switch {
