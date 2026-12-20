@@ -607,10 +607,12 @@ func TestSetupActionsAllowedWhileLayersJobAwaitsNextPass(t *testing.T) {
 	rr = submitJob(t, s, wholeFileID, url.Values{"preset_id": {strconv.FormatInt(presetID, 10)}})
 	require.Contains(t, rr.Body.String(), "already printing")
 
-	// ...and the waiting Job can still be advanced and finished.
+	// ...and the waiting Job can still be advanced and finished, once the
+	// motors disabled above are enabled again.
 	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
 		return []byte("layer plotted"), nil
 	}
+	enableMotors(t, s)
 	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "advance").Code)
 	require.Eventually(t, func() bool {
 		return strings.Contains(jobRow(t, s, jobID), "complete")

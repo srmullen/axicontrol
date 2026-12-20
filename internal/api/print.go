@@ -93,6 +93,10 @@ type printJobStatusView struct {
 	jobRowView
 	FinishedLayer *layerView
 	NextLayer     *layerView
+
+	// Error is why the last action on this card (e.g. Advance) was
+	// rejected, shown inside the card itself.
+	Error string
 }
 
 // Done reports how many Passes have completed so far. PassNumber is the

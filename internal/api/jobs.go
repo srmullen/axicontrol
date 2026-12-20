@@ -692,6 +692,25 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 // claimed by this Job across the awaiting-next-pass gap (see
 // Server.releaseDevice) precisely so an unrelated Job can't interleave a
 // Pass on the same still-mounted artwork between layers.
+//
+// The request carries the print page's current Plot Settings, which become
+// the next Pass's snapshot just before it starts (ADR-0018) — so the
+// operator can, say, change the pen-down height for a new pen.
+//
+// The guards here exist to keep the next layer lined up with the ones
+// already plotted. axicli treats wherever the carriage is when a run starts
+// as its origin, and re-enabling motors sets a new zero wherever the
+// carriage happens to be (ADR-0004). So:
+//   - Advance is rejected while motors are disabled: the carriage may have
+//     been pushed around by hand, and the operator must put it back in the
+//     home corner and re-enable motors deliberately first.
+//   - Advance never homes the carriage itself. walk_home returns to the
+//     zero set at the last enable, which is only the right corner if the
+//     operator put it there; a tracked position other than (0, 0) is shown
+//     as a warning next to the button instead (see advanceWarningsView).
+//
+// Every check runs before tryStartNextPass so a rejected Advance never
+// leaves the Job marked as starting its Pass.
 func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 	id, pass, jobStatus, ok := s.loadJobActionTarget(w, r)
 	if !ok {
@@ -699,16 +718,73 @@ func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "awaiting-next-pass" {
-		writeError(w, http.StatusConflict, "job is not awaiting its next pass")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not awaiting its next pass")
+		return
+	}
+
+	settings, err := parsePlotSettingsForm(r)
+	if err != nil {
+		s.rejectJobAction(w, r, id, http.StatusBadRequest, err.Error())
+		return
+	}
+	source, userErr, err := s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	if err != nil {
+		s.logger.Error("load preset for advance failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if userErr != "" {
+		s.rejectJobAction(w, r, id, http.StatusBadRequest, userErr)
+		return
+	}
+
+	if s.currentSetupView("", "").MotorsDisabled {
+		s.rejectJobAction(w, r, id, http.StatusConflict, advanceMotorsDisabledMessage)
 		return
 	}
 
 	if reason := s.tryStartNextPass(); reason != "" {
-		writeError(w, http.StatusConflict, reason)
+		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
+		return
+	}
+
+	if err := s.setPassPlotSettings(r.Context(), pass.ID, settings, source); err != nil {
+		s.releaseDeviceAwaitingNextPass()
+		s.logger.Error("snapshot plot settings for advance failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	s.startPassAndRenderRow(w, r, id, pass.ID)
+}
+
+// advanceMotorsDisabledMessage explains why Advance was rejected: with the
+// motors off the carriage may have been moved by hand, and re-enabling them
+// sets a new zero wherever it sits (ADR-0004), so the next layer would not
+// line up with the previous ones unless it's back in the home corner.
+const advanceMotorsDisabledMessage = `motors are disabled — push the carriage back to the home corner by hand, click "Enable motors", then Advance`
+
+// rejectJobAction reports why a Job action was refused. When the action
+// came from the print page's own status card it re-renders that card with
+// the message (with 200, since htmx only swaps a 2xx response); otherwise
+// it's a plain error with status.
+func (s *Server) rejectJobAction(w http.ResponseWriter, r *http.Request, jobID int64, status int, msg string) {
+	if r.Header.Get("HX-Target") != printJobTargetID(jobID) {
+		writeError(w, status, msg)
+		return
+	}
+	row, ok := s.loadJobRowOrNotFound(w, r, jobID)
+	if !ok {
+		return
+	}
+	view, err := s.buildPrintJobStatusView(r.Context(), row)
+	if err != nil {
+		s.logger.Error("build print job status failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	view.Error = msg
+	s.renderFragment(w, http.StatusOK, "print_job_status", view)
 }
 
 // startPassAndRenderRow launches passID's execution in the background and

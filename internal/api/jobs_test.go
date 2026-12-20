@@ -565,9 +565,7 @@ func TestJobLayersModeAdvanceRunsNextLayerThenCompletes(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "awaiting-next-pass")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	var secondArgs []string
@@ -609,9 +607,7 @@ func TestJobLayersModeAdvanceRejectedBeforeAwaitingNextPass(t *testing.T) {
 		t.Fatal("axicli was not invoked")
 	}
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusConflict, rr.Code)
 
 	close(release)
@@ -702,10 +698,7 @@ func TestAdvanceFromPrintPageRendersPrintJobStatusFragment(t *testing.T) {
 	fileID, presetID := seedLayeredFileAndPreset(t, s)
 	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
 
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	req.Header.Set("HX-Target", "print-job-"+strconv.FormatInt(jobID, 10))
-	s.ServeHTTP(rr, req)
+	rr := advanceFromPrintPage(t, s, jobID, plotSettingsValues())
 
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
@@ -852,9 +845,7 @@ func TestJobLayersModeHoldsDeviceClaimThroughAwaitingNextPass(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "already printing")
 
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	rr = httptest.NewRecorder()
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {
@@ -888,12 +879,11 @@ func TestJobSubmitRejectsInvalidMode(t *testing.T) {
 
 // postJob issues a bodyless POST to one of a Job's action endpoints
 // (pause/resume/cancel/retry/advance), the shape all of them share.
+// postJob posts a Job action the way the page's buttons do, with the
+// (default) Plot Settings inputs included — Advance and Retry need them.
 func postJob(t *testing.T, s *Server, jobID int64, action string) *httptest.ResponseRecorder {
 	t.Helper()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/"+action, nil)
-	s.ServeHTTP(rr, req)
-	return rr
+	return doForm(t, s, http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/"+action, withPlotSettings(nil))
 }
 
 // checkpointPathFromArgs extracts the -o flag's value from a captured
