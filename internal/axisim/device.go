@@ -27,6 +27,8 @@ type deviceRequest struct {
 	st   *store
 	env  env
 	out  io.Writer
+	// failAfter is a fail-next --after N consumed by this plot call, or nil.
+	failAfter *pendingFailure
 }
 
 // modeHandler simulates one --mode. A returned error fails the call
@@ -36,13 +38,14 @@ type modeHandler func(req deviceRequest) error
 // modes maps each simulated --mode to its handler. A mode missing here is
 // rejected as not simulated.
 var modes = map[string]modeHandler{
-	"sysinfo": sysinfo,
-	"toggle":  toggle,
-	"cycle":   cycle,
-	"align":   align,
-	"manual":  manual,
-	"plot":    plot,
-	"layers":  plot,
+	"sysinfo":  sysinfo,
+	"toggle":   toggle,
+	"cycle":    cycle,
+	"align":    align,
+	"manual":   manual,
+	"plot":     plot,
+	"layers":   plot,
+	"res_plot": resPlot,
 }
 
 // deviceCall runs one axicli-style call: parse, dispatch to the mode's
@@ -73,8 +76,10 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 			err = preview(req)
 		} else if handler, ok := modes[c.mode]; !ok {
 			err = notSimulated("--mode %s", c.mode)
-		} else {
-			err = handler(req)
+		} else if err = claimDevice(st); err == nil {
+			if err = guardDevice(&req); err == nil {
+				err = handler(req)
+			}
 		}
 	}
 	switch {

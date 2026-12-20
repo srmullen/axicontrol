@@ -62,3 +62,33 @@ func TestPreviewTakesNoSimulatedTime(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 	assert.Contains(t, r.out, "Estimated print time: 5m0s")
 }
+
+func TestPreviewSucceedsWhileAPlotIsRunning(t *testing.T) {
+	s := newSim(t)
+	done := startSlowPlot(t, s)
+
+	r := s.run(writeSVG(t, layeredSVG), "--mode", "plot", "--preview", "--report_time")
+
+	assert.Equal(t, 0, r.code, r.out)
+	assert.Contains(t, r.out, "Estimated print time: 500ms", "5 units x 100 ms")
+	assert.NotNil(t, s.state().Plot, "the running plot carries on")
+	require.Equal(t, 0, (<-done).code)
+}
+
+func TestPreviewSucceedsWhileDisconnectedAndLeavesFailNextPending(t *testing.T) {
+	s := newSim(t)
+	s.ok("sim", "disconnect")
+	src := writeSVG(t, layeredSVG)
+
+	r := s.run(src, "--mode", "layers", "--layer", "1", "--preview", "--report_time")
+	assert.Equal(t, 0, r.code, r.out)
+
+	s.ok("sim", "reconnect")
+	s.ok("sim", "fail-next", "--message", "boom")
+	r = s.run(src, "--mode", "plot", "--preview")
+	assert.Equal(t, 0, r.code, r.out)
+
+	r = s.run("--mode", "toggle")
+	assert.NotEqual(t, 0, r.code, "the fail-next is still waiting for a device call")
+	assert.Contains(t, r.out, "boom")
+}

@@ -39,6 +39,9 @@ type State struct {
 	// CONTEXT.md).
 	Origin    Point `json:"origin"`
 	Connected bool  `json:"connected"`
+	// FailNext is the injected failure the next device call consumes, or
+	// nil when none is pending.
+	FailNext *pendingFailure `json:"fail_next"`
 	// Plot is the running plot, or nil when none is running.
 	Plot  *runningPlot `json:"plot"`
 	Calls []callRecord `json:"calls"`

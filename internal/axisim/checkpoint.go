@@ -74,7 +74,7 @@ func encodeCheckpoint(source []byte, p checkpointProgress) ([]byte, error) {
 // decodeCheckpoint is encodeCheckpoint's inverse: it returns the source
 // document (progress metadata removed) and the progress it carried.
 // res_plot (resume) is its caller.
-func decodeCheckpoint(data []byte) ([]byte, checkpointProgress, error) { //nolint:unused // called by res_plot, added with resume
+func decodeCheckpoint(data []byte) ([]byte, checkpointProgress, error) {
 	var p checkpointProgress
 	doc := etree.NewDocument()
 	if err := doc.ReadFromBytes(data); err != nil {
