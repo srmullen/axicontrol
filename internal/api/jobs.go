@@ -836,6 +836,14 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		s.deleteCheckpoint(pass.ID)
+		if jobStatus == "paused" {
+			// A paused Pass stopped mid-plot, away from its origin
+			// (ADR-0004); cancelling it means the carriage never walks
+			// back, so Move must wait for a Home. A queued or
+			// awaiting-next-pass Pass never moved the carriage, so the
+			// tracked position still holds.
+			s.markPositionUnknown()
+		}
 		s.releaseDevice(true)
 	default:
 		writeError(w, http.StatusConflict, "job cannot be cancelled from its current state")
