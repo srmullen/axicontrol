@@ -27,12 +27,9 @@ type pendingFailure struct {
 // guardDevice is checked by dispatch before a call that touches the
 // device. It fails the call while disconnected, and otherwise consumes a
 // pending fail-next: a plot given --after N gets it as req.failAfter, any
-// other call fails at once. Previews never touch the device, so they're
-// never guarded.
+// other call fails at once. Previews never reach it (see
+// call.touchesDevice).
 func guardDevice(req *deviceRequest) error {
-	if req.call.preview {
-		return nil
-	}
 	var connected bool
 	var pending *pendingFailure
 	if err := req.st.update(func(s *State) error {

@@ -107,6 +107,13 @@ func parseCall(args []string) (call, error) {
 	return c, nil
 }
 
+// touchesDevice reports whether the call talks to the device. A --preview
+// only simulates: it never touches device state, never waits, and is
+// never refused as busy, disconnected or by fail-next.
+func (c call) touchesDevice() bool {
+	return !c.preview
+}
+
 func checkValue(kind optionKind, raw string) (float64, error) {
 	switch kind {
 	case kindInt:

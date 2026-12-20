@@ -7,7 +7,7 @@ import (
 )
 
 // claimDevice is the busy guard every device call passes before its
-// handler (previews excepted). A running plot whose process is alive
+// handler (previews never reach it; see call.touchesDevice). A running plot whose process is alive
 // holds the port, so the call is refused as busy with no state change.
 // A running plot whose process is dead (SIGKILL, reboot) is stale: it's
 // resolved as interrupted (pen up, True Position left as last written,

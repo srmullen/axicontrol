@@ -69,11 +69,14 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 	_, _ = fmt.Fprintln(stdout, banner)
 	c, err := parseCall(args)
 	if err == nil {
-		handler, ok := modes[c.mode]
-		if !ok {
+		req := deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout}
+		// A call that doesn't touch the device (a preview) never reads or
+		// changes device state, so it skips every device check below too.
+		if !c.touchesDevice() {
+			err = preview(req)
+		} else if handler, ok := modes[c.mode]; !ok {
 			err = notSimulated("--mode %s", c.mode)
-		} else if err = claimUnlessPreview(st, c); err == nil {
-			req := deviceRequest{ctx: ctx, call: c, st: st, env: env, out: stdout}
+		} else if err = claimDevice(st); err == nil {
 			if err = guardDevice(&req); err == nil {
 				err = handler(req)
 			}
@@ -87,15 +90,6 @@ func dispatch(ctx context.Context, st *store, env env, args []string, stdout, st
 	default:
 		return fail(stderr, exitFailed, "%v", err), err.Error()
 	}
-}
-
-// claimUnlessPreview runs the busy guard for every device call except a
-// preview, which never touches the device and is never refused as busy.
-func claimUnlessPreview(st *store, c call) error {
-	if c.preview {
-		return nil
-	}
-	return claimDevice(st)
 }
 
 func sysinfo(req deviceRequest) error {
