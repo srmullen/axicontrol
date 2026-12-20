@@ -25,7 +25,8 @@ var nonRenderedTags = map[string]bool{
 // layer-group ancestors don't all carry the same number (an unnumbered
 // layer, or a sublayer numbered differently from its parent) — the same
 // rule IsolateLayer applies, so Layer N's drawables are exactly the
-// layered drawables IsolateLayer(N) keeps.
+// layered drawables IsolateLayer(N) keeps (both walks decide membership
+// with layerScope).
 type Drawable struct {
 	Tag     string
 	Layer   int
@@ -43,25 +44,6 @@ func Drawables(data []byte) ([]Drawable, error) {
 	return out, nil
 }
 
-// layerScope is the Layer an element inherits from its layer-group
-// ancestors: none yet, Layer n, or excluded (no single Layer).
-type layerScope struct {
-	inLayer  bool
-	number   int
-	excluded bool
-}
-
-// enter returns the scope inside layer group g.
-func (s layerScope) enter(g *etree.Element) layerScope {
-	n, ok := parseLeadingLayerNumber(g.SelectAttrValue("inkscape:label", ""))
-	switch {
-	case s.excluded || !ok || (s.inLayer && n != s.number):
-		return layerScope{excluded: true}
-	default:
-		return layerScope{inLayer: true, number: n}
-	}
-}
-
 func collectDrawables(e *etree.Element, scope layerScope, out *[]Drawable) {
 	for _, child := range e.ChildElements() {
 		tag := lowerTag(child)
@@ -70,9 +52,7 @@ func collectDrawables(e *etree.Element, scope layerScope, out *[]Drawable) {
 		}
 		if drawableTags[tag] {
 			d := Drawable{Tag: tag}
-			if scope.inLayer {
-				d.Layer, d.InLayer = scope.number, true
-			}
+			d.Layer, d.InLayer = scope.layer()
 			*out = append(*out, d)
 			continue
 		}

@@ -107,7 +107,7 @@ func IsolateLayer(data []byte, number int) ([]byte, error) {
 		return nil, err
 	}
 
-	stripOtherLayers(doc.Root(), number)
+	stripOtherLayers(doc.Root(), layerScope{}, number)
 
 	out, err := doc.WriteToBytes()
 	if err != nil {
@@ -133,18 +133,47 @@ func parseSVGDocument(data []byte) (*etree.Document, error) {
 	return doc, nil
 }
 
-func stripOtherLayers(e *etree.Element, number int) {
+func stripOtherLayers(e *etree.Element, scope layerScope, number int) {
 	for _, child := range e.ChildElements() {
+		childScope := scope
 		if isLayerGroup(child) {
-			label := child.SelectAttrValue("inkscape:label", "")
-			n, ok := parseLeadingLayerNumber(label)
-			if !ok || n != number {
+			childScope = scope.enter(child)
+			if n, ok := childScope.layer(); !ok || n != number {
 				e.RemoveChild(child)
 				continue
 			}
 		}
-		stripOtherLayers(child, number)
+		stripOtherLayers(child, childScope, number)
 	}
+}
+
+// layerScope is the Layer an element inherits from its layer-group
+// ancestors: none yet, Layer n, or excluded (no single Layer). It is the
+// one Layer-membership rule: IsolateLayer keeps a layer group only if
+// entering it leaves Layer N, and Drawables gives each element the Layer
+// its scope names, so the two cannot disagree.
+type layerScope struct {
+	inLayer  bool
+	number   int
+	excluded bool
+}
+
+// enter returns the scope inside layer group g: an unnumbered group, or
+// one numbered differently from the Layer it sits in, belongs to no Layer
+// (and neither does anything inside it).
+func (s layerScope) enter(g *etree.Element) layerScope {
+	n, ok := parseLeadingLayerNumber(g.SelectAttrValue("inkscape:label", ""))
+	switch {
+	case s.excluded || !ok || (s.inLayer && n != s.number):
+		return layerScope{excluded: true}
+	default:
+		return layerScope{inLayer: true, number: n}
+	}
+}
+
+// layer returns the Layer the scope is in, if any.
+func (s layerScope) layer() (int, bool) {
+	return s.number, s.inLayer
 }
 
 // addLayerLabel records label against layer number n, creating n's entry
