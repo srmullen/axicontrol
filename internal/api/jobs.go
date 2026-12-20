@@ -399,6 +399,24 @@ func (s *Server) setPassStatus(ctx context.Context, id int64, status, output str
 	return err
 }
 
+// setPassPlotSettings overwrites a Pass's Plot Settings snapshot and its
+// source (ADR-0018). A retried Pass takes a fresh snapshot of the print
+// page's current Plot Settings just before it runs, so a bad value can be
+// fixed before retrying.
+func (s *Server) setPassPlotSettings(ctx context.Context, id int64, settings plotSettings, source plotSettingsSource) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE passes SET
+			speed_pendown = ?, speed_penup = ?, accel = ?, pen_pos_down = ?, pen_pos_up = ?,
+			pen_rate_lower = ?, pen_rate_raise = ?, pen_delay_down = ?, pen_delay_up = ?, const_speed = ?,
+			preset_name = ?, plot_settings_modified = ?,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ?`,
+		settings.SpeedPendown, settings.SpeedPenup, settings.Accel, settings.PenPosDown, settings.PenPosUp,
+		settings.PenRateLower, settings.PenRateRaise, settings.PenDelayDown, settings.PenDelayUp, settings.ConstSpeed,
+		source.PresetName, source.Modified, id)
+	return err
+}
+
 // loadActivePassForJobOrNotFound loads a job's active Pass (see activePass)
 // along with the job's own derived status, writing the appropriate error
 // response itself (404 or 500) and returning ok=false when there's nothing
@@ -627,8 +645,33 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The retry runs with the print page's current Plot Settings, not the
+	// failed attempt's snapshot (ADR-0018).
+	settings, err := parsePlotSettingsForm(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	source, userErr, err := s.plotSettingsSourceFromForm(r.Context(), r, settings)
+	if err != nil {
+		s.logger.Error("load preset for retry failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if userErr != "" {
+		writeError(w, http.StatusBadRequest, userErr)
+		return
+	}
+
 	if !s.tryClaimDevice() {
 		writeError(w, http.StatusConflict, deviceBusyMessage)
+		return
+	}
+
+	if err := s.setPassPlotSettings(r.Context(), pass.ID, settings, source); err != nil {
+		s.releaseDevice(true)
+		s.logger.Error("snapshot plot settings for retry failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -688,8 +731,8 @@ func (s *Server) renderCurrentJobRow(w http.ResponseWriter, r *http.Request, job
 
 // renderJobActionResult re-loads jobID's row and renders it as whichever
 // fragment its caller actually needs back: /jobs's plain job_row, or (when
-// the action — currently just Advance, axicontrol-layers-pause-ui — was
-// triggered from the print page's own status card) print_job_status. Both
+// the action — Advance or Retry — was triggered from the print page's own
+// status card) print_job_status. Both
 // pages share these same action endpoints (advance/retry/pause/resume/
 // cancel), and htmx's own HX-Target request header (naming the triggering
 // element's target id) is what tells them apart, mirroring the GET-side
