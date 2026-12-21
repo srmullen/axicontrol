@@ -41,4 +41,4 @@ Essentially all of the cli should be exposed for use somehow.
 - Need a redesign of the application. Most everything should be available on the print page. Everything to run the plotter and change it's settings should be there. Upload/Galery can be a separate page.
 - Style overhaul
 
-- emulated axidraw drop in cli for testing.
+- Simple frontend for viewing axisim state.
