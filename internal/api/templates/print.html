@@ -1,6 +1,8 @@
 {{define "print_content"}}
 <h1>{{.Upload.Filename}}</h1>
 {{template "print_preview" .}}
+{{template "print_plot_settings" .}}
+{{template "print_setup" .Setup}}
 {{template "print_section" .}}
 {{end}}
 
@@ -33,39 +35,114 @@
 
   {{template "print_device_busy" .}}
 
-  {{if .Job}}{{template "print_job_status" .Job}}{{end}}
-
   <h2>Print</h2>
   {{if .FormError}}<p class="error">{{.FormError}}</p>{{end}}
-  <form class="inline" hx-post="/uploads/{{.Upload.ID}}/jobs" hx-target="#print-section" hx-swap="outerHTML" hx-include="#print-preview">
+  <form class="inline" hx-post="/uploads/{{.Upload.ID}}/jobs" hx-target="#print-section" hx-swap="outerHTML" hx-include="#print-preview, #plot-settings">
     <input type="hidden" name="file_id" value="{{.Upload.ID}}">
-    <label>Preset
-      <select name="preset_id" required>
-        <option value="">Select a preset</option>
-        {{range .Presets}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      </select>
-    </label>
-    <label>Speed down override <input type="number" name="speed_pendown" placeholder="preset default"></label>
-    <label>Speed up override <input type="number" name="speed_penup" placeholder="preset default"></label>
-    <label>Accel override <input type="number" name="accel" placeholder="preset default"></label>
-    <label>Pen down override <input type="number" name="pen_pos_down" placeholder="preset default"></label>
-    <label>Pen up override <input type="number" name="pen_pos_up" placeholder="preset default"></label>
-    <label>Rate lower override <input type="number" name="pen_rate_lower" placeholder="preset default"></label>
-    <label>Rate raise override <input type="number" name="pen_rate_raise" placeholder="preset default"></label>
-    <label>Delay down override <input type="number" name="pen_delay_down" placeholder="preset default"></label>
-    <label>Delay up override <input type="number" name="pen_delay_up" placeholder="preset default"></label>
-    <label>Const speed override
-      <select name="const_speed">
-        <option value="">preset default</option>
-        <option value="true">on</option>
-        <option value="false">off</option>
-      </select>
-    </label>
     <button type="submit">Submit job</button>
     <button type="button" hx-post="/jobs/dry-run" hx-target="#dry-run-result" hx-swap="innerHTML">Dry run (time estimate, no printing)</button>
   </form>
   <div id="dry-run-result"></div>
+
+  {{if .Job}}{{template "print_job_status" .Job}}{{end}}
 </div>
+{{end}}
+
+{{/* print_plot_settings is its own block, outside #print-section, so that
+     submitting a Job (which re-renders #print-section) never resets the
+     values on screen. Every action includes it via hx-include. */}}
+{{define "print_plot_settings"}}
+<div id="plot-settings">
+  <h2>Plot Settings</h2>
+  {{template "print_preset_selector" .}}
+  {{/* Editing any value re-renders only the selector, so it can show the
+       chosen Preset as "(modified)" without resetting the inputs. */}}
+  <div hx-get="/plot-settings/preset-selector" hx-trigger="change" hx-target="#preset-selector" hx-swap="outerHTML" hx-include="#plot-settings">
+  {{range .PlotSettings.Fields}}
+  <label>{{.Label}} <input type="number" name="{{.Name}}" value="{{.Value}}" required></label>
+  {{end}}
+  <label>Constant speed
+    <select name="const_speed">
+      <option value="false"{{if not .PlotSettings.ConstSpeed}} selected{{end}}>off</option>
+      <option value="true"{{if .PlotSettings.ConstSpeed}} selected{{end}}>on</option>
+    </select>
+  </label>
+  </div>
+</div>
+{{end}}
+
+{{/* Choosing a Preset re-renders the whole Plot Settings section from the
+     server with that Preset's values; "none" keeps the current values. */}}
+{{define "print_preset_selector"}}
+<label id="preset-selector">Preset
+  <select name="preset_id" hx-get="/plot-settings" hx-trigger="change" hx-target="#plot-settings" hx-swap="outerHTML" hx-include="#plot-settings">
+    <option value=""{{if eq .PresetID 0}} selected{{end}}>None</option>
+    {{range .Presets}}<option value="{{.ID}}"{{if eq .ID $.PresetID}} selected{{end}}>{{.Name}}{{if and (eq .ID $.PresetID) $.PresetModified}} (modified){{end}}</option>{{end}}
+  </select>
+</label>
+{{end}}
+
+{{/* print_setup is the Setup section (the former Testing page). It is its
+     own block so a Setup action re-renders only it, never the Plot Settings
+     inputs; every action includes #plot-settings so axicli runs with the
+     values on screen, unsaved edits included. hx-target/hx-swap/hx-include
+     are inherited by every button and the Move form. */}}
+{{define "print_setup"}}
+<div id="setup-section" hx-target="#setup-section" hx-swap="outerHTML" hx-include="#plot-settings">
+  <h2>Setup</h2>
+  <p>Move-to-coordinate is tracked in memory only — it resets to (0, 0) on restart and whenever you re-home.</p>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Output}}<pre>{{.Output}}</pre>{{end}}
+  {{if .MotorsDisabled}}<p class="warning">Motors disabled &mdash; carriage can be moved by hand; position unknown until re-enabled.</p>{{end}}
+  {{if .PositionUnknown}}
+  <p class="warning">The last Pass failed or was cancelled, so the carriage could be anywhere &mdash; click Home (or Enable motors) before using Move.</p>
+  <p>Tracked carriage position: unknown</p>
+  {{else}}
+  <p>Tracked carriage position: ({{.CarriageX}}, {{.CarriageY}}) in</p>
+  {{end}}
+
+  <div class="inline">
+    {{if .MotorsDisabled}}
+    <button hx-post="/setup/enable-xy">Enable motors</button>
+    {{else}}
+    <button hx-post="/setup/disable-xy">Disable motors</button>
+    {{end}}
+  </div>
+
+  <div class="inline">
+    <button hx-post="/setup/sysinfo">Check status</button>
+    <button hx-post="/setup/cycle">Cycle pen</button>
+    <button hx-post="/setup/toggle">Toggle pen</button>
+    <button hx-post="/setup/align">Align</button>
+    <button hx-post="/setup/walk-home" {{if .MotorsDisabled}}disabled{{end}}>Home</button>
+  </div>
+
+  <h3>Move to coordinate</h3>
+  <form class="inline" hx-post="/setup/move">
+    <label>X (in) <input type="number" step="any" name="x" required {{if .MotorsDisabled}}disabled{{end}}></label>
+    <label>Y (in) <input type="number" step="any" name="y" required {{if .MotorsDisabled}}disabled{{end}}></label>
+    <button type="submit" {{if .MotorsDisabled}}disabled{{end}}>Move</button>
+  </form>
+</div>
+{{with .AdvanceWarnings}}{{template "advance_warnings" .}}{{end}}
+{{end}}
+
+{{/* advance_warnings sits next to Advance while a layers-mode Job waits
+     between layers. Setup action responses re-send it out of band, since
+     they're what change motors and position. Both warnings exist to keep
+     the next layer aligned (ADR-0004); neither blocks or homes anything —
+     only disabled motors block Advance, in the handler. */}}
+{{define "advance_warnings"}}
+<div id="advance-warnings"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  {{if .MotorsDisabled}}<p class="warning">Motors are disabled: push the carriage back to the home corner by hand before re-enabling the motors &mdash; re-enabling sets a new zero wherever the carriage is. Advance is blocked until the motors are enabled.</p>{{end}}
+  {{if .NotAtHome}}<p class="warning">The carriage isn't at home ({{if .PositionUnknown}}tracked position unknown{{else}}tracked position ({{.CarriageX}}, {{.CarriageY}}) in{{end}}) &mdash; the next layer will start from there.</p>{{end}}
+</div>
+{{end}}
+
+{{define "plot_settings_summary"}}
+<details><summary>{{.Source.Label}}</summary>
+  <p>{{range $i, $f := .Settings.Fields}}{{if $i}}, {{end}}{{$f.Label}} {{$f.Value}}{{end}}, Constant speed {{if .Settings.ConstSpeed}}on{{else}}off{{end}}</p>
+</details>
 {{end}}
 
 {{define "print_device_busy"}}
@@ -79,7 +156,8 @@
 {{define "print_job_status"}}
 <div id="print-job-{{.ID}}"{{if .OOB}} hx-swap-oob="true"{{end}}{{if .Polling}} hx-get="/jobs/{{.ID}}/print-status" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
   <h2>Current job</h2>
-  <p>Preset: {{.PresetName}}</p>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  <div>Plot Settings: {{template "plot_settings_summary" .}}</div>
   {{if eq .Status "awaiting-next-pass"}}
   <div class="layers-pause">
     <p>{{.Done}} of {{.PassCount}} done</p>
@@ -88,7 +166,8 @@
     <p>Next: layer {{.NextLayer.Number}}{{if .NextLayer.Labels}} — {{.NextLayer.Labels}}{{end}}</p>
     <img src="{{.NextLayerPreviewSrc}}" alt="Layer {{.NextLayer.Number}} preview" class="upload-preview-image">
     {{end}}
-    <button hx-post="/jobs/{{.ID}}/advance" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML">Advance to next pass</button>
+    {{template "advance_warnings" .AdvanceWarnings}}
+    <button hx-post="/jobs/{{.ID}}/advance" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Advance to next pass</button>
   </div>
   {{else}}
   <p>Pass {{.PassNumber}}/{{.PassCount}}</p>
@@ -96,6 +175,12 @@
   <p>Status: {{.Status}}
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </p>
+  <div class="inline">
+    {{if eq .Status "printing"}}<button hx-post="/jobs/{{.ID}}/pause" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML">Pause</button>{{end}}
+    {{if eq .Status "paused"}}<button hx-post="/jobs/{{.ID}}/resume" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML">Resume</button>{{end}}
+    {{if eq .Status "failed"}}<button hx-post="/jobs/{{.ID}}/retry" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-include="#plot-settings">Retry</button>{{end}}
+    {{if .InProgress}}<button hx-post="/jobs/{{.ID}}/cancel" hx-target="#print-job-{{.ID}}" hx-swap="outerHTML" hx-confirm="Cancel this job?">Cancel</button>{{end}}
+  </div>
 </div>
 {{end}}
 

@@ -1,6 +1,6 @@
 {{define "jobs_content"}}
 <h1>Jobs</h1>
-<p>History and live status for every submitted print job. To start a new one, open an upload's print page.</p>
+<p>History and live status for every submitted print job. To start, pause, resume, cancel or retry one, open its upload's print page.</p>
 {{template "jobs_section" .}}
 {{end}}
 
@@ -11,11 +11,10 @@
     <thead>
       <tr>
         <th>File</th>
-        <th>Preset</th>
+        <th>Plot Settings</th>
         <th>Pass</th>
         <th>Status</th>
         <th>Submitted</th>
-        <th></th>
       </tr>
     </thead>
     <tbody>
@@ -28,19 +27,12 @@
 {{define "job_row"}}
 <tr id="job-{{.ID}}"{{if .OOB}} hx-swap-oob="true"{{end}}{{if .Polling}} hx-get="/jobs/{{.ID}}/row" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
   <td>{{.Filename}}</td>
-  <td>{{.PresetName}}</td>
+  <td>{{template "plot_settings_summary" .}}</td>
   <td>{{.PassNumber}}/{{.PassCount}}</td>
   <td>
     {{.Status}}
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </td>
   <td>{{.CreatedAt}}</td>
-  <td>
-    {{if eq .Status "failed"}}<button hx-post="/jobs/{{.ID}}/retry" hx-target="#job-{{.ID}}" hx-swap="outerHTML">Retry</button>{{end}}
-    {{if eq .Status "awaiting-next-pass"}}<button hx-post="/jobs/{{.ID}}/advance" hx-target="#job-{{.ID}}" hx-swap="outerHTML">Advance to next pass</button>{{end}}
-    {{if eq .Status "printing"}}<button hx-post="/jobs/{{.ID}}/pause" hx-target="#job-{{.ID}}" hx-swap="outerHTML">Pause</button>{{end}}
-    {{if eq .Status "paused"}}<button hx-post="/jobs/{{.ID}}/resume" hx-target="#job-{{.ID}}" hx-swap="outerHTML">Resume</button>{{end}}
-    {{if or (eq .Status "queued") (eq .Status "printing") (eq .Status "paused") (eq .Status "awaiting-next-pass")}}<button hx-post="/jobs/{{.ID}}/cancel" hx-target="#job-{{.ID}}" hx-swap="outerHTML" hx-confirm="Cancel this job?">Cancel</button>{{end}}
-  </td>
 </tr>
 {{end}}

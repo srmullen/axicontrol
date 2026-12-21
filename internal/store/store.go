@@ -46,19 +46,9 @@ func Open(path string) (*sql.DB, error) {
 }
 
 func migrateUp(db *sql.DB) error {
-	driver, err := migratesqlite.WithInstance(db, &migratesqlite.Config{})
+	m, err := newMigrator(db)
 	if err != nil {
-		return fmt.Errorf("migration driver: %w", err)
-	}
-
-	source, err := iofs.New(migrationsFS, "migrations")
-	if err != nil {
-		return fmt.Errorf("migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "sqlite", driver)
-	if err != nil {
-		return fmt.Errorf("migrator: %w", err)
+		return err
 	}
 
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
@@ -66,4 +56,23 @@ func migrateUp(db *sql.DB) error {
 	}
 
 	return nil
+}
+
+// newMigrator builds a migrator for db over the embedded migrations.
+func newMigrator(db *sql.DB) (*migrate.Migrate, error) {
+	driver, err := migratesqlite.WithInstance(db, &migratesqlite.Config{})
+	if err != nil {
+		return nil, fmt.Errorf("migration driver: %w", err)
+	}
+
+	source, err := iofs.New(migrationsFS, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("migration source: %w", err)
+	}
+
+	m, err := migrate.NewWithInstance("iofs", source, "sqlite", driver)
+	if err != nil {
+		return nil, fmt.Errorf("migrator: %w", err)
+	}
+	return m, nil
 }

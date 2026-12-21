@@ -20,7 +20,7 @@ func newTestServer(t *testing.T) *Server {
 	db, err := store.Open(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	return NewServer(db, newTestFileStore(t), "", testLogger())
+	return NewServer(db, newTestFileStore(t), "", "axicli", testLogger())
 }
 
 func newTestFileStore(t *testing.T) filestore.FileStore {
@@ -47,7 +47,7 @@ func TestDeviceConfigUpdatePersists(t *testing.T) {
 	db, err := store.Open(dbPath)
 	require.NoError(t, err)
 
-	s := NewServer(db, newTestFileStore(t), "", testLogger())
+	s := NewServer(db, newTestFileStore(t), "", "axicli", testLogger())
 
 	form := url.Values{"model": {"3"}, "penlift": {"2"}}
 	rr := httptest.NewRecorder()
@@ -64,7 +64,7 @@ func TestDeviceConfigUpdatePersists(t *testing.T) {
 	db2, err := store.Open(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db2.Close()) })
-	s2 := NewServer(db2, newTestFileStore(t), "", testLogger())
+	s2 := NewServer(db2, newTestFileStore(t), "", "axicli", testLogger())
 
 	rr = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/device-config", nil)

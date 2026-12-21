@@ -16,7 +16,9 @@ import (
 // itself, its discovered Layers (svg.DiscoverLayers — gates the mode
 // selector's own visibility, and supplies the Layer <select>'s options and
 // the layers-pause status card's labels; not rendered as a list of its own
-// on the page), the Presets available to submit a Job against it, its
+// on the page), the Presets the Plot Settings section can start from, the
+// Plot Settings its inputs start with (the built-in defaults), the Setup
+// section's tracked carriage position and motor state, its
 // currently in-progress Job if any, the AxiDraw's device-busy Job if it's a
 // *different* Upload's (axicontrol-device-busy-visibility — nil both when
 // the device is free and when the busy Job is this page's own, already
@@ -26,9 +28,10 @@ import (
 // layer chosen) on a fresh page load, populated from the request on the
 // preview fragment's own reload (handleUploadPreview).
 type printPageView struct {
-	Upload      uploadView
-	Layers      []layerView
-	Presets     []presetView
+	Upload uploadView
+	Layers []layerView
+	plotSettingsSectionView
+	Setup       setupView
 	Job         *printJobStatusView
 	BusyJob     *jobRowView
 	FormError   string
@@ -90,6 +93,13 @@ type printJobStatusView struct {
 	jobRowView
 	FinishedLayer *layerView
 	NextLayer     *layerView
+
+	// AdvanceWarnings is shown next to Advance while awaiting-next-pass.
+	AdvanceWarnings advanceWarningsView
+
+	// Error is why the last action on this card (e.g. Advance) was
+	// rejected, shown inside the card itself.
+	Error string
 }
 
 // Done reports how many Passes have completed so far. PassNumber is the
@@ -132,6 +142,7 @@ func (s *Server) buildPrintJobStatusView(ctx context.Context, row jobRowView) (p
 		return printJobStatusView{}, err
 	}
 	views := buildLayerViews(layers)
+	view.AdvanceWarnings = s.currentAdvanceWarnings()
 	view.FinishedLayer = findLayerViewPtr(views, row.PrevLayerNumber)
 	view.NextLayer = findLayerViewPtr(views, row.LayerNumber)
 	return view, nil
@@ -244,9 +255,13 @@ func (s *Server) loadPrintPageView(r *http.Request, upload uploadView, formErr s
 	}
 
 	return printPageView{
-		Upload:    upload,
-		Layers:    buildLayerViews(layers),
-		Presets:   presets,
+		Upload: upload,
+		Layers: buildLayerViews(layers),
+		plotSettingsSectionView: plotSettingsSectionView{
+			Presets:      presets,
+			PlotSettings: defaultPlotSettings(),
+		},
+		Setup:     s.currentSetupView("", ""),
 		Job:       jobView,
 		BusyJob:   busyJob,
 		FormError: formErr,
@@ -269,7 +284,8 @@ func (s *Server) rerenderPrintSection(w http.ResponseWriter, r *http.Request, up
 
 // handleCreateJobForUpload creates a Job for the Upload named by the path
 // (ADR-0017) — the print page's submission form, scoped to this Upload with
-// no file picker. Preset and Plot Mode still come from the form; mode
+// no file picker. Plot Settings (plus the optional Preset they were based
+// on) and Plot Mode come from the form; mode
 // defaults to "whole" when absent (the mode selector itself is hidden by
 // the template whenever the Upload has no discovered Layers).
 func (s *Server) handleCreateJobForUpload(w http.ResponseWriter, r *http.Request) {
@@ -289,15 +305,14 @@ func (s *Server) handleCreateJobForUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	presetID, err := strconv.ParseInt(r.FormValue("preset_id"), 10, 64)
+	settings, source, userErr, err := s.submittedPlotSettings(r)
 	if err != nil {
-		s.rerenderPrintSection(w, r, upload, "select a preset")
+		s.logger.Error("load preset failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	ov, err := parseOverridesForm(r)
-	if err != nil {
-		s.rerenderPrintSection(w, r, upload, err.Error())
+	if userErr != "" {
+		s.rerenderPrintSection(w, r, upload, userErr)
 		return
 	}
 
@@ -307,7 +322,7 @@ func (s *Server) handleCreateJobForUpload(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	_, userErr, err := s.createJobForFile(r.Context(), fileID, presetID, r.FormValue("mode"), singleLayer, ov)
+	_, userErr, err = s.createJobForFile(r.Context(), fileID, r.FormValue("mode"), singleLayer, settings, source)
 	if err != nil {
 		s.logger.Error("create job failed", "error", err)
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -325,7 +340,7 @@ func (s *Server) handleCreateJobForUpload(w http.ResponseWriter, r *http.Request
 // "layer_number" field, shared by Single Layer mode's Job submission and
 // its live-preview reload (handleUploadPreview). A blank field means "no
 // Layer chosen"; a non-blank field that fails to parse returns an
-// already-user-facing error message, matching parseOverridesForm's
+// already-user-facing error message, matching parsePlotSettingsForm's
 // convention for this handler family.
 func layerNumberFromForm(r *http.Request) (*int, error) {
 	raw := r.FormValue("layer_number")

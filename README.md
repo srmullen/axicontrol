@@ -34,11 +34,11 @@ Essentially all of the cli should be exposed for use somehow.
 ## TODO
 
 - Cancel job
-- Testing should have presets and axidraw configurations available.
-- Remove testing page. Testing controls should be on the print page.
 - Print input validations (currently allows negative inputs, shouldn't allow selection from outside of range)
 - Motors should stop automatically when a job is complete
 
 - The size of the plot needs to be shown to know what size paper to use.
 - Need a redesign of the application. Most everything should be available on the print page. Everything to run the plotter and change it's settings should be there. Upload/Galery can be a separate page.
 - Style overhaul
+
+- Simple frontend for viewing axisim state.

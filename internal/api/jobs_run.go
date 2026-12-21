@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
 	"strconv"
 )
@@ -14,7 +12,7 @@ import (
 func (s *Server) tryClaimDevice() bool {
 	s.printMu.Lock()
 	defer s.printMu.Unlock()
-	if s.deviceClaimed {
+	if s.deviceClaimed || s.setupRunning {
 		return false
 	}
 	s.deviceClaimed = true
@@ -27,15 +25,55 @@ func (s *Server) tryClaimDevice() bool {
 // layers-mode Job's awaiting-next-pass gap (see releaseDevice) so an
 // unrelated Job can't interleave a Pass on the same still-mounted artwork
 // between layers; this only guards against double-starting the same Pass
-// (e.g. a double-clicked advance).
-func (s *Server) tryStartNextPass() bool {
+// (e.g. a double-clicked advance), and against starting a Pass while a
+// Setup action (allowed during the awaiting-next-pass gap) is still using
+// the device.
+// It returns "" on success, or the reason it couldn't start.
+func (s *Server) tryStartNextPass() string {
 	s.printMu.Lock()
 	defer s.printMu.Unlock()
+	if s.setupRunning {
+		return setupRunningMessage
+	}
 	if s.passRunning {
-		return false
+		return "this job's pass is already starting"
 	}
 	s.passRunning = true
+	s.awaitingNextPass = false
+	return ""
+}
+
+// tryStartSetup claims the device for one Setup action. Allowed when no Job
+// claims the device, or when the claiming Job is waiting for its next layer
+// (the user re-inks or adjusts between layers); rejected while a Pass is
+// running or paused (resume continues from a checkpoint that assumes the
+// carriage hasn't moved) and while another Setup action is in flight. It
+// never touches the Job's own claim, so finishSetup can't release it.
+func (s *Server) tryStartSetup() bool {
+	s.printMu.Lock()
+	defer s.printMu.Unlock()
+	if s.setupRunning || s.passRunning || (s.deviceClaimed && !s.awaitingNextPass) {
+		return false
+	}
+	s.setupRunning = true
 	return true
+}
+
+// finishSetup ends the Setup action tryStartSetup started.
+func (s *Server) finishSetup() {
+	s.printMu.Lock()
+	s.setupRunning = false
+	s.printMu.Unlock()
+}
+
+// releaseDeviceAwaitingNextPass ends a layers-mode Job's Pass while keeping
+// the Job's claim, marking it as waiting between layers so Setup actions
+// may run until Advance starts the next Pass.
+func (s *Server) releaseDeviceAwaitingNextPass() {
+	s.printMu.Lock()
+	s.passRunning = false
+	s.awaitingNextPass = true
+	s.printMu.Unlock()
 }
 
 // releaseDevice marks the current Pass no longer running, and releases the
@@ -47,6 +85,7 @@ func (s *Server) releaseDevice(jobDone bool) {
 	s.passRunning = false
 	if jobDone {
 		s.deviceClaimed = false
+		s.awaitingNextPass = false
 	}
 	s.printMu.Unlock()
 }
@@ -182,16 +221,16 @@ func (s *Server) tryCancelIfNotRunning(ctx context.Context, passID int64) (bool,
 func (s *Server) executePass(passID int64) {
 	ctx := context.Background()
 
-	var jobID, fileID, presetID int64
-	var overridesJSON, priorStatus string
-	var layerNumber sql.NullInt64
-	row := s.db.QueryRowContext(ctx, `SELECT p.job_id, j.file_id, p.preset_id, p.overrides, p.layer_number, p.status
+	var jobID, fileID int64
+	row := s.db.QueryRowContext(ctx, `SELECT p.job_id, j.file_id, `+passSummaryColumns+`
 		FROM passes p JOIN jobs j ON j.id = p.job_id WHERE p.id = ?`, passID)
-	if err := row.Scan(&jobID, &fileID, &presetID, &overridesJSON, &layerNumber, &priorStatus); err != nil {
+	pass, err := scanPassSummary(row, &jobID, &fileID)
+	if err != nil {
 		s.logger.Error("load pass for execution failed", "pass_id", passID, "error", err)
 		s.releaseDevice(true)
 		return
 	}
+	priorStatus := pass.Status
 	resume := priorStatus == "paused"
 
 	started, err := s.tryStartPassRun(ctx, passID, priorStatus)
@@ -209,20 +248,13 @@ func (s *Server) executePass(passID int64) {
 		return
 	}
 
-	var layerNumberPtr *int
-	if layerNumber.Valid {
-		n := int(layerNumber.Int64)
-		layerNumberPtr = &n
-	}
-
 	runCtx, reg := s.beginRun(passID)
 	output, err := s.runPass(runCtx, passRun{
-		passID:        passID,
-		fileID:        fileID,
-		presetID:      presetID,
-		overridesJSON: overridesJSON,
-		layerNumber:   layerNumberPtr,
-		resume:        resume,
+		passID:      passID,
+		fileID:      fileID,
+		settings:    pass.Settings,
+		layerNumber: pass.LayerNumber,
+		resume:      resume,
 	})
 	s.endRun(reg)
 
@@ -231,6 +263,11 @@ func (s *Server) executePass(passID int64) {
 		// subprocess was SIGINTed via requestInterrupt, so its non-nil
 		// error here reflects that request rather than a real problem.
 		_ = s.setPassStatusLogged(ctx, passID, reg.intent, "")
+		if reg.intent == "cancelled" {
+			// Interrupted mid-plot: the carriage stopped wherever axicli
+			// was (ADR-0004), so Move must wait for a Home.
+			s.markPositionUnknown()
+		}
 		if reg.intent == "paused" {
 			// Not terminal: the checkpoint just written is exactly what
 			// resume needs, and the device stays claimed by this Job.
@@ -245,6 +282,9 @@ func (s *Server) executePass(passID int64) {
 	if err != nil {
 		s.logger.Error("pass failed", "pass_id", passID, "error", err)
 		_ = s.setPassStatusLogged(ctx, passID, "failed", err.Error())
+		// axicli may have stopped anywhere mid-plot (ADR-0004), so the
+		// tracked position no longer describes the carriage.
+		s.markPositionUnknown()
 		s.deleteCheckpoint(passID)
 		// A failed Pass always ends the Job's claim on the device (matching
 		// whole-mode's existing retry-reclaims-it behavior); a mid-sequence
@@ -254,6 +294,10 @@ func (s *Server) executePass(passID int64) {
 		s.notify(ctx, newJobEvent("pass.failed", jobID, passID, "failed", err.Error()))
 		return
 	}
+
+	// The carriage is back home whether or not the status write below
+	// succeeds — it reflects the hardware, not the database.
+	s.markCarriageHome()
 
 	if !s.setPassStatusLogged(ctx, passID, "complete", output) {
 		s.releaseDevice(true)
@@ -281,7 +325,7 @@ func (s *Server) executePass(passID int64) {
 		s.releaseDevice(true)
 		s.notify(ctx, newJobEvent("job.complete", jobID, passID, "complete", output))
 	case "awaiting-next-pass":
-		s.releaseDevice(false)
+		s.releaseDeviceAwaitingNextPass()
 		s.notify(ctx, newJobEvent("job.awaiting-next-pass", jobID, passID, "awaiting-next-pass", ""))
 	default:
 		// Shouldn't happen: the Pass just written "complete" only ever
@@ -301,53 +345,30 @@ func (s *Server) loadJobStatus(ctx context.Context, jobID int64) (string, error)
 }
 
 // passRun identifies one Pass execution: either a fresh run (resume false)
-// against fileID's source SVG, using presetID/overridesJSON/layerNumber to
-// build its config and mode; or a resume (resume true) of passID's own
-// checkpoint file via res_plot, which only needs presetID/overridesJSON
-// (fileID and layerNumber are unused — the checkpoint already encodes
-// which file and which layer(s) were in progress).
+// against fileID's source SVG, using settings (the Pass's recorded Plot
+// Settings snapshot, ADR-0018) and layerNumber to build its options and
+// mode; or a resume (resume true) of passID's own checkpoint file via
+// res_plot, which only needs settings (fileID and layerNumber are unused —
+// the checkpoint already encodes which file and which layer(s) were in
+// progress).
 type passRun struct {
-	passID        int64
-	fileID        int64
-	presetID      int64
-	overridesJSON string
-	layerNumber   *int
-	resume        bool
+	passID      int64
+	fileID      int64
+	settings    plotSettings
+	layerNumber *int
+	resume      bool
 }
 
-// resolvePlotConfig resolves a Preset + the singleton Device Config + a set
-// of overrides into the single plot-affecting config axicli needs (ADR-0003)
-// — shared by a real Pass run (runPass) and a dry-run preview (handleDryRun)
-// so both go through the exact same resolution.
-func (s *Server) resolvePlotConfig(ctx context.Context, presetID int64, ov overrides) (presetView, deviceConfigView, error) {
-	preset, err := s.loadPreset(ctx, presetID)
-	if err != nil {
-		return presetView{}, deviceConfigView{}, fmt.Errorf("load preset: %w", err)
-	}
-
+// runPass invokes axicli with the Pass's recorded Plot Settings plus the
+// singleton Device Config, returning its combined output on success or an
+// error wrapping that output on failure. Either a fresh or a resumed run
+// writes its progress to the same checkpoint key (ADR-0008), via -o, so a
+// pause always has somewhere to write to — including a resumed run's own
+// subsequent pause.
+func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
 	device, err := s.loadDeviceConfig(ctx)
 	if err != nil {
-		return presetView{}, deviceConfigView{}, fmt.Errorf("load device config: %w", err)
-	}
-
-	return ov.apply(preset), device, nil
-}
-
-// runPass resolves Device Config + Preset + Pass-level overrides into a
-// single config (ADR-0003) and invokes axicli, returning its combined
-// output on success or an error wrapping that output on failure. Either a
-// fresh or a resumed run writes its progress to the same checkpoint key
-// (ADR-0008), via -o, so a pause always has somewhere to write to —
-// including a resumed run's own subsequent pause.
-func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
-	var ov overrides
-	if err := json.Unmarshal([]byte(run.overridesJSON), &ov); err != nil {
-		return "", fmt.Errorf("parse overrides: %w", err)
-	}
-
-	resolved, device, err := s.resolvePlotConfig(ctx, run.presetID, ov)
-	if err != nil {
-		return "", err
+		return "", fmt.Errorf("load device config: %w", err)
 	}
 
 	target := axicliTarget{resume: run.resume}
@@ -376,7 +397,7 @@ func (s *Server) runPass(ctx context.Context, run passRun) (string, error) {
 	}
 	defer checkpointCleanup()
 
-	args := buildAxicliArgs(target, checkpointPath, resolved, device, s.devicePath)
+	args := buildAxicliArgs(target, checkpointPath, run.settings, device, s.devicePath)
 	out, err := s.runAxicli(ctx, args...)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", string(out), err)
@@ -395,12 +416,12 @@ type axicliTarget struct {
 	resume      bool
 }
 
-// buildAxicliArgs builds the axicli command line for target, given a
-// fully-resolved plot config (Preset + overrides already applied) and the
-// singleton Device Config. checkpointPath is passed via -o (ADR-0008) unless
+// buildAxicliArgs builds the axicli command line for target, given the Plot
+// Settings to run with and the singleton Device Config (see
+// axicliOptionArgs). checkpointPath is passed via -o (ADR-0008) unless
 // empty, which a dry-run preview passes deliberately — it never writes an
 // output file. See https://axidraw.com/doc/cli_api/ for the flag reference.
-func buildAxicliArgs(target axicliTarget, checkpointPath string, cfg presetView, device deviceConfigView, devicePath string) []string {
+func buildAxicliArgs(target axicliTarget, checkpointPath string, settings plotSettings, device deviceConfigView, devicePath string) []string {
 	args := []string{target.filePath}
 	switch {
 	case target.resume:
@@ -410,22 +431,7 @@ func buildAxicliArgs(target axicliTarget, checkpointPath string, cfg presetView,
 	default:
 		args = append(args, "--mode", "plot")
 	}
-	args = append(args,
-		"--speed_pendown", strconv.Itoa(cfg.SpeedPendown),
-		"--speed_penup", strconv.Itoa(cfg.SpeedPenup),
-		"--accel", strconv.Itoa(cfg.Accel),
-		"--pen_pos_down", strconv.Itoa(cfg.PenPosDown),
-		"--pen_pos_up", strconv.Itoa(cfg.PenPosUp),
-		"--pen_rate_lower", strconv.Itoa(cfg.PenRateLower),
-		"--pen_rate_raise", strconv.Itoa(cfg.PenRateRaise),
-		"--pen_delay_down", strconv.Itoa(cfg.PenDelayDown),
-		"--pen_delay_up", strconv.Itoa(cfg.PenDelayUp),
-		"--model", strconv.Itoa(device.Model),
-		"--penlift", strconv.Itoa(device.Penlift),
-	)
-	if cfg.ConstSpeed {
-		args = append(args, "--const_speed")
-	}
+	args = append(args, axicliOptionArgs(device, settings)...)
 	if devicePath != "" {
 		args = append(args, "--port", devicePath)
 	}

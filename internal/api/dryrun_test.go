@@ -21,10 +21,10 @@ func TestDryRunReturnsOutputWithoutClaimingDevice(t *testing.T) {
 		return []byte("This plot would take approximately 12 seconds."), nil
 	}
 
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", withPlotSettings(url.Values{
 		"file_id":   {strconv.FormatInt(fileID, 10)},
 		"preset_id": {strconv.FormatInt(presetID, 10)},
-	})
+	}))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "12 seconds")
 
@@ -44,51 +44,16 @@ func TestDryRunReturnsOutputWithoutClaimingDevice(t *testing.T) {
 	require.NotContains(t, rr.Body.String(), "already printing")
 }
 
-func TestDryRunUsesSameConfigResolutionAsRealPrint(t *testing.T) {
-	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
-
-	var gotArgs []string
-	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
-		gotArgs = args
-		return []byte("ok"), nil
-	}
-
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
-		"file_id":       {strconv.FormatInt(fileID, 10)},
-		"preset_id":     {strconv.FormatInt(presetID, 10)},
-		"speed_pendown": {"5"},
-	})
-	require.Equal(t, http.StatusOK, rr.Code)
-
-	require.Contains(t, gotArgs, "5", "the pass-level override must be applied")
-	require.NotContains(t, gotArgs, "25", "the preset's un-overridden default must not leak through instead of the override")
-	require.Contains(t, gotArgs, "--model")
-	require.Contains(t, gotArgs, "--penlift")
-}
-
 func TestDryRunRejectsUnknownFile(t *testing.T) {
 	s := newTestServer(t)
 	_, presetID := seedFileAndPreset(t, s)
 
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", withPlotSettings(url.Values{
 		"file_id":   {"999"},
 		"preset_id": {strconv.FormatInt(presetID, 10)},
-	})
+	}))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "file not found")
-}
-
-func TestDryRunRejectsUnknownPreset(t *testing.T) {
-	s := newTestServer(t)
-	fileID, _ := seedFileAndPreset(t, s)
-
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
-		"file_id":   {strconv.FormatInt(fileID, 10)},
-		"preset_id": {"999"},
-	})
-	require.Equal(t, http.StatusOK, rr.Code)
-	require.Contains(t, rr.Body.String(), "preset not found")
 }
 
 func TestDryRunSurfacesAxicliFailure(t *testing.T) {
@@ -99,10 +64,10 @@ func TestDryRunSurfacesAxicliFailure(t *testing.T) {
 		return []byte("device error"), errors.New("exit status 1")
 	}
 
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", withPlotSettings(url.Values{
 		"file_id":   {strconv.FormatInt(fileID, 10)},
 		"preset_id": {strconv.FormatInt(presetID, 10)},
-	})
+	}))
 	// htmx only swaps a fragment into the DOM on a 2xx response by default,
 	// so the inline error must ship as 200 to actually render.
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -119,10 +84,10 @@ func TestDryRunSurfacesLaunchFailureWithNoOutput(t *testing.T) {
 		return nil, errors.New(`exec: "axicli": executable file not found in $PATH`)
 	}
 
-	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
+	rr := doForm(t, s, http.MethodPost, "/jobs/dry-run", withPlotSettings(url.Values{
 		"file_id":   {strconv.FormatInt(fileID, 10)},
 		"preset_id": {strconv.FormatInt(presetID, 10)},
-	})
+	}))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "executable file not found",
 		"the error must still surface even when axicli produced no output at all")
@@ -164,10 +129,10 @@ func TestDryRunRunsWhileAnotherJobIsPrinting(t *testing.T) {
 		return realRunAxicli(ctx, args...)
 	}
 
-	rr = doForm(t, s, http.MethodPost, "/jobs/dry-run", url.Values{
+	rr = doForm(t, s, http.MethodPost, "/jobs/dry-run", withPlotSettings(url.Values{
 		"file_id":   {strconv.FormatInt(fileID, 10)},
 		"preset_id": {strconv.FormatInt(presetID, 10)},
-	})
+	}))
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "preview ok")
 

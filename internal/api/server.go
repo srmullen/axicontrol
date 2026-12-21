@@ -14,9 +14,13 @@ import (
 )
 
 // deviceBusyMessage is shown whenever an action needing exclusive access to
-// the physical AxiDraw (a new Job, a retry, or a testing-panel jog command)
+// the physical AxiDraw (a new Job, a retry, or a print-page Setup action)
 // finds the device already claimed by another one (ADR-0001).
 const deviceBusyMessage = "a job is already printing; wait for it to finish"
+
+// setupRunningMessage is shown when Advance is clicked while a Setup action
+// (allowed between layers) is still using the device.
+const setupRunningMessage = "a Setup action is running; wait for it to finish"
 
 // Server is axicontrol's HTTP handler, wired to the device (via axicli), the
 // embedded SQLite datastore, and the uploaded-file store.
@@ -29,17 +33,22 @@ type Server struct {
 	runAxicli  func(ctx context.Context, args ...string) ([]byte, error)
 	templates  *template.Template
 
-	// printMu guards deviceClaimed and passRunning: axicli talks to one
-	// physical, node-pinned AxiDraw (ADR-0001). deviceClaimed spans a whole
-	// Job, start to terminal — held through a layers-mode Job's
-	// awaiting-next-pass gaps too, so an unrelated Job can't interleave a
-	// Pass on the same still-mounted artwork between layers. passRunning is
-	// the finer-grained "an axicli subprocess is actually executing right
-	// now" flag, used to guard against double-starting a Pass (e.g. a
-	// double-clicked advance).
-	printMu       sync.Mutex
-	deviceClaimed bool
-	passRunning   bool
+	// printMu guards the device-claim flags: axicli talks to one physical,
+	// node-pinned AxiDraw (ADR-0001). deviceClaimed spans a whole Job, start
+	// to terminal — held through a layers-mode Job's awaiting-next-pass gaps
+	// too, so an unrelated Job can't interleave a Pass on the same
+	// still-mounted artwork between layers. passRunning is the finer-grained
+	// "a Pass's axicli subprocess is executing right now" flag, used to
+	// guard against double-starting a Pass (e.g. a double-clicked advance).
+	// awaitingNextPass marks the claimed Job as waiting between layers (as
+	// opposed to paused mid-Pass), the one claimed state Setup actions may
+	// run in. setupRunning marks a Setup action's axicli call in flight, so
+	// neither a Pass nor another Setup action starts alongside it.
+	printMu          sync.Mutex
+	deviceClaimed    bool
+	passRunning      bool
+	awaitingNextPass bool
+	setupRunning     bool
 
 	// runMu guards currentRun: the in-flight axicli subprocess invocation
 	// (if any), so a pause/cancel HTTP handler can reach into whichever
@@ -57,28 +66,36 @@ type Server struct {
 	// httpClient delivers outbound webhook POSTs (ADR-0006, ADR-0011).
 	httpClient *http.Client
 
-	// posMu guards carriageX/carriageY/motorsDisabled: axicontrol's own
+	// posMu guards carriageX/carriageY/motorsDisabled/positionUnknown: axicontrol's own
 	// best-effort, in-memory tracking of the AxiDraw carriage's position and
-	// XY motor power state (ADR-0004), used by the testing/jog panel.
+	// XY motor power state (ADR-0004), shown and used by the print page's Setup section.
 	// carriageX/Y are zeroed at process start and whenever walk_home or
 	// enable_xy succeeds (both are reference points the hardware gives);
 	// never persisted, so a pod restart loses tracking until the next home.
 	// motorsDisabled starts true (the hardware itself powers up with XY
 	// motors off) and is set by disable_xy/align, cleared by enable_xy.
+	// positionUnknown is set when a Pass fails or is cancelled mid-plot
+	// (the carriage stopped wherever axicli was interrupted, so carriageX/Y
+	// no longer describe it) and cleared by walk_home or enable_xy, the
+	// reference points that give a known zero again. A completed Pass is
+	// one too: axicli ends every Pass back at its origin, so it zeroes
+	// carriageX/Y and clears positionUnknown (see setCarriageAtHome).
 	posMu                sync.Mutex
 	carriageX, carriageY float64
 	motorsDisabled       bool
+	positionUnknown      bool
 }
 
 // NewServer constructs a Server with routes registered and ready to serve.
-func NewServer(db *sql.DB, files filestore.FileStore, devicePath string, logger *slog.Logger) *Server {
+// axicliBin is the program every device call runs (see axicliRunner).
+func NewServer(db *sql.DB, files filestore.FileStore, devicePath, axicliBin string, logger *slog.Logger) *Server {
 	s := &Server{
 		mux:            http.NewServeMux(),
 		db:             db,
 		files:          files,
 		devicePath:     devicePath,
 		logger:         logger,
-		runAxicli:      runAxicliCmd,
+		runAxicli:      axicliRunner(axicliBin),
 		templates:      parseTemplates(),
 		subscribers:    map[chan jobEvent]struct{}{},
 		httpClient:     &http.Client{Timeout: webhookTimeout},
@@ -113,6 +130,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /uploads/{id}/layers/{number}/content", s.handleUploadLayerContent)
 	s.mux.HandleFunc("DELETE /uploads/{id}", s.handleDeleteUpload)
 
+	s.mux.HandleFunc("GET /plot-settings", s.handlePlotSettingsSection)
+	s.mux.HandleFunc("GET /plot-settings/preset-selector", s.handlePresetSelector)
+
 	s.mux.HandleFunc("GET /jobs", s.handleListJobs)
 	s.mux.HandleFunc("POST /jobs/dry-run", s.handleDryRun)
 	s.mux.HandleFunc("GET /jobs/{id}/row", s.handleShowJobRow)
@@ -129,15 +149,14 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /events", s.handleEvents)
 
-	s.mux.HandleFunc("GET /testing", s.handleTestingPage)
-	s.mux.HandleFunc("POST /testing/sysinfo", s.handleTestSysinfo)
-	s.mux.HandleFunc("POST /testing/cycle", s.handleTestCycle)
-	s.mux.HandleFunc("POST /testing/toggle", s.handleTestToggle)
-	s.mux.HandleFunc("POST /testing/align", s.handleTestAlign)
-	s.mux.HandleFunc("POST /testing/disable-xy", s.handleTestDisableXY)
-	s.mux.HandleFunc("POST /testing/enable-xy", s.handleTestEnableXY)
-	s.mux.HandleFunc("POST /testing/walk-home", s.handleTestWalkHome)
-	s.mux.HandleFunc("POST /testing/move", s.handleTestMove)
+	s.mux.HandleFunc("POST /setup/sysinfo", s.setupHandler(s.setupSysinfo()))
+	s.mux.HandleFunc("POST /setup/cycle", s.setupHandler(s.setupCycle()))
+	s.mux.HandleFunc("POST /setup/toggle", s.setupHandler(s.setupToggle()))
+	s.mux.HandleFunc("POST /setup/align", s.setupHandler(s.setupAlign()))
+	s.mux.HandleFunc("POST /setup/disable-xy", s.setupHandler(s.setupDisableXY()))
+	s.mux.HandleFunc("POST /setup/enable-xy", s.setupHandler(s.setupEnableXY()))
+	s.mux.HandleFunc("POST /setup/walk-home", s.setupHandler(s.setupWalkHome()))
+	s.mux.HandleFunc("POST /setup/move", s.handleSetupMove)
 
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler()))
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)

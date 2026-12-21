@@ -3,118 +3,16 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/srmullen/axicontrol/internal/svg"
 )
-
-// overrides holds an optional per-Pass key/value override layered on top of
-// a Preset, mirroring axicli's own args-override-config-file precedence
-// (ADR-0003) without forcing a new named Preset for a one-off tweak. A nil
-// field means "use the Preset's own value."
-type overrides struct {
-	SpeedPendown *int  `json:"speed_pendown,omitempty"`
-	SpeedPenup   *int  `json:"speed_penup,omitempty"`
-	Accel        *int  `json:"accel,omitempty"`
-	PenPosDown   *int  `json:"pen_pos_down,omitempty"`
-	PenPosUp     *int  `json:"pen_pos_up,omitempty"`
-	PenRateLower *int  `json:"pen_rate_lower,omitempty"`
-	PenRateRaise *int  `json:"pen_rate_raise,omitempty"`
-	PenDelayDown *int  `json:"pen_delay_down,omitempty"`
-	PenDelayUp   *int  `json:"pen_delay_up,omitempty"`
-	ConstSpeed   *bool `json:"const_speed,omitempty"`
-}
-
-// apply resolves base (a Preset's plot-affecting values) with o layered on
-// top, returning the single config that gets passed to axicli.
-func (o overrides) apply(base presetView) presetView {
-	resolved := base
-	if o.SpeedPendown != nil {
-		resolved.SpeedPendown = *o.SpeedPendown
-	}
-	if o.SpeedPenup != nil {
-		resolved.SpeedPenup = *o.SpeedPenup
-	}
-	if o.Accel != nil {
-		resolved.Accel = *o.Accel
-	}
-	if o.PenPosDown != nil {
-		resolved.PenPosDown = *o.PenPosDown
-	}
-	if o.PenPosUp != nil {
-		resolved.PenPosUp = *o.PenPosUp
-	}
-	if o.PenRateLower != nil {
-		resolved.PenRateLower = *o.PenRateLower
-	}
-	if o.PenRateRaise != nil {
-		resolved.PenRateRaise = *o.PenRateRaise
-	}
-	if o.PenDelayDown != nil {
-		resolved.PenDelayDown = *o.PenDelayDown
-	}
-	if o.PenDelayUp != nil {
-		resolved.PenDelayUp = *o.PenDelayUp
-	}
-	if o.ConstSpeed != nil {
-		resolved.ConstSpeed = *o.ConstSpeed
-	}
-	return resolved
-}
-
-// parseOverridesForm reads optional per-field overrides out of an
-// already-parsed request form. A blank field means "no override"; a
-// non-blank field that fails to parse is a validation error.
-func parseOverridesForm(r *http.Request) (overrides, error) {
-	var ov overrides
-
-	intFields := []struct {
-		name string
-		dst  **int
-	}{
-		{"speed_pendown", &ov.SpeedPendown},
-		{"speed_penup", &ov.SpeedPenup},
-		{"accel", &ov.Accel},
-		{"pen_pos_down", &ov.PenPosDown},
-		{"pen_pos_up", &ov.PenPosUp},
-		{"pen_rate_lower", &ov.PenRateLower},
-		{"pen_rate_raise", &ov.PenRateRaise},
-		{"pen_delay_down", &ov.PenDelayDown},
-		{"pen_delay_up", &ov.PenDelayUp},
-	}
-
-	for _, f := range intFields {
-		raw := r.FormValue(f.name)
-		if raw == "" {
-			continue
-		}
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return overrides{}, fmt.Errorf("%s override must be an integer", f.name)
-		}
-		*f.dst = &n
-	}
-
-	switch raw := r.FormValue("const_speed"); raw {
-	case "":
-	case "true":
-		v := true
-		ov.ConstSpeed = &v
-	case "false":
-		v := false
-		ov.ConstSpeed = &v
-	default:
-		return overrides{}, fmt.Errorf("const_speed override must be true, false, or blank")
-	}
-
-	return ov, nil
-}
 
 // jobRowView is a Job's list of Passes flattened into one row, reporting on
 // whichever Pass is currently "active" (see activePass): Job status is
@@ -123,7 +21,6 @@ type jobRowView struct {
 	ID         int64
 	FileID     int64
 	Filename   string
-	PresetName string
 	Status     string
 	Output     string
 	CreatedAt  string
@@ -138,6 +35,12 @@ type jobRowView struct {
 	// there both is a previous Pass and the active one hasn't started yet.
 	LayerNumber     *int
 	PrevLayerNumber *int
+
+	// Settings is the active Pass's recorded Plot Settings snapshot, and
+	// Source where they came from (ADR-0018) — both read from the Pass
+	// itself, so editing or deleting a Preset never changes them.
+	Settings plotSettings
+	Source   plotSettingsSource
 
 	// OOB marks this row for an out-of-band swap (see writeJobUpdateEvent):
 	// set only when rendering a row to push over SSE, never for a row
@@ -169,13 +72,39 @@ type passSummary struct {
 	SequenceIndex int
 	Status        string
 	Output        string
-	PresetName    string
 	LayerNumber   *int
+	Settings      plotSettings
+	Source        plotSettingsSource
 }
 
-const passSummaryQuery = `SELECT p.id, p.sequence_index, p.status, p.output, pr.name, p.layer_number
-	FROM passes p JOIN presets pr ON pr.id = p.preset_id
-	WHERE p.job_id = ? ORDER BY p.sequence_index`
+// passSummaryColumns are the passes columns scanPassSummary reads, in order.
+var passSummaryColumns = `p.id, p.sequence_index, p.status, p.output, p.layer_number, ` +
+	strings.Join(plotSettingsColumns("p."), ", ") + `, p.preset_name, p.plot_settings_modified`
+
+var passSummaryQuery = `SELECT ` + passSummaryColumns + `
+	FROM passes p WHERE p.job_id = ? ORDER BY p.sequence_index`
+
+// scanPassSummary scans passSummaryColumns, preceded by any extra
+// destinations the caller's query selects first.
+func scanPassSummary(row interface{ Scan(...any) error }, extra ...any) (passSummary, error) {
+	var p passSummary
+	var layerNumber sql.NullInt64
+	var presetName sql.NullString
+	dest := append(extra, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &layerNumber)
+	dest = append(dest, p.Settings.scanDest()...)
+	dest = append(dest, &presetName, &p.Source.Modified)
+	if err := row.Scan(dest...); err != nil {
+		return passSummary{}, err
+	}
+	if layerNumber.Valid {
+		n := int(layerNumber.Int64)
+		p.LayerNumber = &n
+	}
+	if presetName.Valid {
+		p.Source.PresetName = &presetName.String
+	}
+	return p, nil
+}
 
 func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]passSummary, error) {
 	rows, err := s.db.QueryContext(ctx, passSummaryQuery, jobID)
@@ -186,14 +115,9 @@ func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]pa
 
 	var passes []passSummary
 	for rows.Next() {
-		var p passSummary
-		var layerNumber sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.SequenceIndex, &p.Status, &p.Output, &p.PresetName, &layerNumber); err != nil {
+		p, err := scanPassSummary(rows)
+		if err != nil {
 			return nil, err
-		}
-		if layerNumber.Valid {
-			n := int(layerNumber.Int64)
-			p.LayerNumber = &n
 		}
 		passes = append(passes, p)
 	}
@@ -205,9 +129,8 @@ func (s *Server) loadPassSummariesForJob(ctx context.Context, jobID int64) ([]pa
 // counterpart to loadPassSummariesForJob, used by loadJobs to avoid a
 // per-Job round trip.
 func (s *Server) loadAllPassSummariesByJob(ctx context.Context) (map[int64][]passSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT p.job_id, p.id, p.sequence_index, p.status, p.output, pr.name, p.layer_number
-		FROM passes p JOIN presets pr ON pr.id = p.preset_id
-		ORDER BY p.job_id, p.sequence_index`)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.job_id, `+passSummaryColumns+`
+		FROM passes p ORDER BY p.job_id, p.sequence_index`)
 	if err != nil {
 		return nil, err
 	}
@@ -216,14 +139,9 @@ func (s *Server) loadAllPassSummariesByJob(ctx context.Context) (map[int64][]pas
 	byJob := map[int64][]passSummary{}
 	for rows.Next() {
 		var jobID int64
-		var p passSummary
-		var layerNumber sql.NullInt64
-		if err := rows.Scan(&jobID, &p.ID, &p.SequenceIndex, &p.Status, &p.Output, &p.PresetName, &layerNumber); err != nil {
+		p, err := scanPassSummary(rows, &jobID)
+		if err != nil {
 			return nil, err
-		}
-		if layerNumber.Valid {
-			n := int(layerNumber.Int64)
-			p.LayerNumber = &n
 		}
 		byJob[jobID] = append(byJob[jobID], p)
 	}
@@ -332,13 +250,14 @@ func buildJobRowView(id, fileID int64, filename, createdAt string, passes []pass
 		FileID:          fileID,
 		Filename:        filename,
 		CreatedAt:       createdAt,
-		PresetName:      active.PresetName,
 		Status:          deriveJobStatus(passes),
 		Output:          active.Output,
 		PassNumber:      active.SequenceIndex + 1,
 		PassCount:       len(passes),
 		LayerNumber:     active.LayerNumber,
 		PrevLayerNumber: prevLayerNumber,
+		Settings:        active.Settings,
+		Source:          active.Source,
 	}
 }
 
@@ -477,6 +396,21 @@ func (s *Server) setPassStatus(ctx context.Context, id int64, status, output str
 	return err
 }
 
+// setPassPlotSettings overwrites a Pass's Plot Settings snapshot and its
+// source (ADR-0018). A retried Pass takes a fresh snapshot of the print
+// page's current Plot Settings just before it runs, so a bad value can be
+// fixed before retrying.
+func (s *Server) setPassPlotSettings(ctx context.Context, id int64, settings plotSettings, source plotSettingsSource) error {
+	args := append(settings.columnValues(), source.PresetName, source.Modified, id)
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE passes SET `+strings.Join(plotSettingsColumns(""), " = ?, ")+` = ?,
+			preset_name = ?, plot_settings_modified = ?,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		WHERE id = ?`,
+		args...)
+	return err
+}
+
 // loadActivePassForJobOrNotFound loads a job's active Pass (see activePass)
 // along with the job's own derived status, writing the appropriate error
 // response itself (404 or 500) and returning ok=false when there's nothing
@@ -514,7 +448,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 // createJobForFile validates and creates a Job for fileID (an Upload's
-// file id) and Presets it against presetID, starting its first Pass in the
+// file id) whose Passes all record settings (and their source), starting its first Pass in the
 // background on success. Shared by the print page's job-creation endpoint
 // (ADR-0017); exactly one of its three return values is meaningful: a
 // successfully started firstPassID, a user-facing validation message (e.g.
@@ -523,7 +457,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 // singleLayer is only consulted when mode is "single_layer" — the one Layer
 // number the resulting Job's lone Pass plots, distinct from "layers" mode's
 // one-Pass-per-discovered-Layer sequencing (CONTEXT.md's Plot Mode entry).
-func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, mode string, singleLayer *int, ov overrides) (firstPassID int64, userErr string, err error) {
+func (s *Server) createJobForFile(ctx context.Context, fileID int64, mode string, singleLayer *int, settings plotSettings, source plotSettingsSource) (firstPassID int64, userErr string, err error) {
 	if mode == "" {
 		mode = "whole"
 	}
@@ -534,12 +468,6 @@ func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, m
 	_, storageKey, err := s.loadFileRecord(ctx, fileID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "selected file not found", nil
-	} else if err != nil {
-		return 0, "", err
-	}
-
-	if _, err := s.loadPreset(ctx, presetID); errors.Is(err, sql.ErrNoRows) {
-		return 0, "selected preset not found", nil
 	} else if err != nil {
 		return 0, "", err
 	}
@@ -573,7 +501,7 @@ func (s *Server) createJobForFile(ctx context.Context, fileID, presetID int64, m
 		return 0, deviceBusyMessage, nil
 	}
 
-	firstPassID, err = s.insertJobAndPasses(ctx, fileID, presetID, mode, layerNumbers, ov)
+	firstPassID, err = s.insertJobAndPasses(ctx, fileID, mode, layerNumbers, settings, source)
 	if err != nil {
 		s.releaseDevice(true)
 		return 0, "", err
@@ -617,19 +545,19 @@ func passLayerNumbersFor(layerNumbers []int) []*int {
 	return numbers
 }
 
+// insertPassQuery inserts one pending Pass with its Plot Settings snapshot
+// and source; its arguments are job_id, sequence_index, layer_number, the
+// plotSettings.columnValues, preset_name and plot_settings_modified.
+var insertPassQuery = `INSERT INTO passes (job_id, sequence_index, status, layer_number, ` +
+	strings.Join(plotSettingsColumns(""), ", ") + `, preset_name, plot_settings_modified)
+	VALUES (?, ?, 'pending', ?` + strings.Repeat(", ?", len(plotSettingsIntFields)+1) + `, ?, ?)`
+
 // insertJobAndPasses creates a Job of the given mode and one Pass per entry
 // in layerNumbers, in order (layerNumbers is ignored for whole mode, which
-// always gets exactly one Pass with no layer number). Every Pass shares the
-// same Preset + overrides — layers mode reuses whole-mode's config
-// resolution unchanged per Pass rather than accepting a distinct config per
-// layer. Returns the id of the first Pass, the one that starts immediately
+// always gets exactly one Pass with no layer number). Every Pass starts with
+// the same Plot Settings snapshot and source (ADR-0018). Returns the id of the first Pass, the one that starts immediately
 // on submission.
-func (s *Server) insertJobAndPasses(ctx context.Context, fileID, presetID int64, mode string, layerNumbers []int, ov overrides) (int64, error) {
-	overridesJSON, err := json.Marshal(ov)
-	if err != nil {
-		return 0, fmt.Errorf("marshal overrides: %w", err)
-	}
-
+func (s *Server) insertJobAndPasses(ctx context.Context, fileID int64, mode string, layerNumbers []int, settings plotSettings, source plotSettingsSource) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -647,8 +575,9 @@ func (s *Server) insertJobAndPasses(ctx context.Context, fileID, presetID int64,
 
 	var firstPassID int64
 	for i, layerNumber := range passLayerNumbersFor(layerNumbers) {
-		res, err = tx.ExecContext(ctx, `INSERT INTO passes (job_id, sequence_index, preset_id, overrides, status, layer_number)
-			VALUES (?, ?, ?, ?, 'pending', ?)`, jobID, i, presetID, string(overridesJSON), layerNumber)
+		args := append([]any{jobID, i, layerNumber}, settings.columnValues()...)
+		args = append(args, source.PresetName, source.Modified)
+		res, err = tx.ExecContext(ctx, insertPassQuery, args...)
 		if err != nil {
 			return 0, err
 		}
@@ -707,12 +636,32 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "failed" {
-		writeError(w, http.StatusConflict, "only a failed job can be retried")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "only a failed job can be retried")
+		return
+	}
+
+	// The retry runs with the print page's current Plot Settings, not the
+	// failed attempt's snapshot (ADR-0018).
+	settings, source, userErr, err := s.submittedPlotSettings(r)
+	if err != nil {
+		s.logger.Error("load preset for retry failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if userErr != "" {
+		s.rejectJobAction(w, r, id, http.StatusBadRequest, userErr)
 		return
 	}
 
 	if !s.tryClaimDevice() {
-		writeError(w, http.StatusConflict, deviceBusyMessage)
+		s.rejectJobAction(w, r, id, http.StatusConflict, deviceBusyMessage)
+		return
+	}
+
+	if err := s.setPassPlotSettings(r.Context(), pass.ID, settings, source); err != nil {
+		s.releaseDevice(true)
+		s.logger.Error("snapshot plot settings for retry failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -733,6 +682,26 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 // claimed by this Job across the awaiting-next-pass gap (see
 // Server.releaseDevice) precisely so an unrelated Job can't interleave a
 // Pass on the same still-mounted artwork between layers.
+//
+// The request carries the print page's current Plot Settings, which become
+// the next Pass's snapshot just before it starts (ADR-0018) — so the
+// operator can, say, change the pen-down height for a new pen.
+//
+// The guards here exist to keep the next layer lined up with the ones
+// already plotted. axicli treats wherever the carriage is when a run starts
+// as its origin, and re-enabling motors sets a new zero wherever the
+// carriage happens to be (ADR-0004). So:
+//   - Advance is rejected while motors are disabled: the carriage may have
+//     been pushed around by hand, and the operator must put it back in the
+//     home corner and re-enable motors deliberately first.
+//   - Advance never homes the carriage itself. walk_home returns to the
+//     zero set at the last enable, which is only the right corner if the
+//     operator put it there; a tracked position other than (0, 0) is shown
+//     as a warning next to the button instead (see advanceWarningsView).
+//
+// The motors check runs after tryStartNextPass, so it can't race a Setup
+// Disable; a rejection there hands the claim back to awaiting-next-pass,
+// so a rejected Advance never leaves the Job marked as starting its Pass.
 func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 	id, pass, jobStatus, ok := s.loadJobActionTarget(w, r)
 	if !ok {
@@ -740,16 +709,72 @@ func (s *Server) handleAdvanceJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "awaiting-next-pass" {
-		writeError(w, http.StatusConflict, "job is not awaiting its next pass")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not awaiting its next pass")
 		return
 	}
 
-	if !s.tryStartNextPass() {
-		writeError(w, http.StatusConflict, "this job's next pass is already starting")
+	settings, source, userErr, err := s.submittedPlotSettings(r)
+	if err != nil {
+		s.logger.Error("load preset for advance failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if userErr != "" {
+		s.rejectJobAction(w, r, id, http.StatusBadRequest, userErr)
+		return
+	}
+
+	if reason := s.tryStartNextPass(); reason != "" {
+		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
+		return
+	}
+
+	// Checked only once the Pass is claimed: from here no Setup action can
+	// start (tryStartSetup refuses while a Pass runs), so a Disable can't
+	// slip in between this check and the Pass starting.
+	if s.trackedCarriage().MotorsDisabled {
+		s.releaseDeviceAwaitingNextPass()
+		s.rejectJobAction(w, r, id, http.StatusConflict, advanceMotorsDisabledMessage)
+		return
+	}
+
+	if err := s.setPassPlotSettings(r.Context(), pass.ID, settings, source); err != nil {
+		s.releaseDeviceAwaitingNextPass()
+		s.logger.Error("snapshot plot settings for advance failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	s.startPassAndRenderRow(w, r, id, pass.ID)
+}
+
+// advanceMotorsDisabledMessage explains why Advance was rejected: with the
+// motors off the carriage may have been moved by hand, and re-enabling them
+// sets a new zero wherever it sits (ADR-0004), so the next layer would not
+// line up with the previous ones unless it's back in the home corner.
+const advanceMotorsDisabledMessage = `motors are disabled — push the carriage back to the home corner by hand, click "Enable motors", then Advance`
+
+// rejectJobAction reports why a Job action was refused. When the action
+// came from the print page's own status card it re-renders that card with
+// the message (with 200, since htmx only swaps a 2xx response); otherwise
+// it's a plain error with status.
+func (s *Server) rejectJobAction(w http.ResponseWriter, r *http.Request, jobID int64, status int, msg string) {
+	if r.Header.Get("HX-Target") != printJobTargetID(jobID) {
+		writeError(w, status, msg)
+		return
+	}
+	row, ok := s.loadJobRowOrNotFound(w, r, jobID)
+	if !ok {
+		return
+	}
+	view, err := s.buildPrintJobStatusView(r.Context(), row)
+	if err != nil {
+		s.logger.Error("build print job status failed", "error", err)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	view.Error = msg
+	s.renderFragment(w, http.StatusOK, "print_job_status", view)
 }
 
 // startPassAndRenderRow launches passID's execution in the background and
@@ -770,14 +795,12 @@ func (s *Server) renderCurrentJobRow(w http.ResponseWriter, r *http.Request, job
 	s.renderJobActionResult(w, r, jobID)
 }
 
-// renderJobActionResult re-loads jobID's row and renders it as whichever
-// fragment its caller actually needs back: /jobs's plain job_row, or (when
-// the action — currently just Advance, axicontrol-layers-pause-ui — was
-// triggered from the print page's own status card) print_job_status. Both
-// pages share these same action endpoints (advance/retry/pause/resume/
-// cancel), and htmx's own HX-Target request header (naming the triggering
-// element's target id) is what tells them apart, mirroring the GET-side
-// split between handleShowJobRow and handleShowJobPrintStatus.
+// renderJobActionResult re-loads jobID's row and renders it for the request
+// that acted on it. The print page's Current job card is the only page that
+// offers Job actions (/jobs is read-only history), and its buttons target
+// that card, which htmx's HX-Target request header names — so such a
+// request gets print_job_status back. Any other caller (a script, say) gets
+// the plain job_row fragment.
 func (s *Server) renderJobActionResult(w http.ResponseWriter, r *http.Request, jobID int64) {
 	v, ok := s.loadJobRowOrNotFound(w, r, jobID)
 	if !ok {
@@ -804,12 +827,12 @@ func (s *Server) handlePauseJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "printing" {
-		writeError(w, http.StatusConflict, "job is not currently printing")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not currently printing")
 		return
 	}
 
 	if !s.requestInterrupt(pass.ID, "paused") {
-		writeError(w, http.StatusConflict, "pass is no longer running")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 		return
 	}
 
@@ -828,12 +851,12 @@ func (s *Server) handleResumeJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if jobStatus != "paused" {
-		writeError(w, http.StatusConflict, "job is not paused")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job is not paused")
 		return
 	}
 
-	if !s.tryStartNextPass() {
-		writeError(w, http.StatusConflict, "this job's pass is already starting")
+	if reason := s.tryStartNextPass(); reason != "" {
+		s.rejectJobAction(w, r, id, http.StatusConflict, reason)
 		return
 	}
 
@@ -856,7 +879,7 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	switch jobStatus {
 	case "printing":
 		if !s.requestInterrupt(pass.ID, "cancelled") {
-			writeError(w, http.StatusConflict, "pass is no longer running")
+			s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 			return
 		}
 	case "queued", "awaiting-next-pass", "paused":
@@ -871,15 +894,23 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 			// between loadActivePassForJobOrNotFound above and this
 			// attempt — interrupt it instead, same as the "printing" case.
 			if !s.requestInterrupt(pass.ID, "cancelled") {
-				writeError(w, http.StatusConflict, "pass is no longer running")
+				s.rejectJobAction(w, r, id, http.StatusConflict, "pass is no longer running")
 				return
 			}
 			break
 		}
 		s.deleteCheckpoint(pass.ID)
+		if jobStatus == "paused" {
+			// A paused Pass stopped mid-plot, away from its origin
+			// (ADR-0004); cancelling it means the carriage never walks
+			// back, so Move must wait for a Home. A queued or
+			// awaiting-next-pass Pass never moved the carriage, so the
+			// tracked position still holds.
+			s.markPositionUnknown()
+		}
 		s.releaseDevice(true)
 	default:
-		writeError(w, http.StatusConflict, "job cannot be cancelled from its current state")
+		s.rejectJobAction(w, r, id, http.StatusConflict, "job cannot be cancelled from its current state")
 		return
 	}
 

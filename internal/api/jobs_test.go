@@ -17,10 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func basePreset() presetView {
-	return presetView{
-		ID:           7,
-		Name:         "fine-detail",
+func baseSettings() plotSettings {
+	return plotSettings{
 		SpeedPendown: 25,
 		SpeedPenup:   75,
 		Accel:        75,
@@ -34,91 +32,8 @@ func basePreset() presetView {
 	}
 }
 
-func TestOverridesApplyLeavesBaseUnchangedWhenEmpty(t *testing.T) {
-	base := basePreset()
-	var ov overrides
-
-	resolved := ov.apply(base)
-
-	require.Equal(t, base, resolved)
-}
-
-func TestOverridesApplyOverridesOnlyProvidedFields(t *testing.T) {
-	base := basePreset()
-	speed := 10
-	ov := overrides{SpeedPendown: &speed}
-
-	resolved := ov.apply(base)
-
-	require.Equal(t, 10, resolved.SpeedPendown)
-	require.Equal(t, base.SpeedPenup, resolved.SpeedPenup, "unrelated fields must be untouched")
-	require.Equal(t, base.Accel, resolved.Accel)
-}
-
-func TestOverridesApplyConstSpeedOverride(t *testing.T) {
-	base := basePreset()
-	require.False(t, base.ConstSpeed)
-	on := true
-	ov := overrides{ConstSpeed: &on}
-
-	resolved := ov.apply(base)
-
-	require.True(t, resolved.ConstSpeed)
-}
-
-func TestParseOverridesFormAllBlankYieldsNoOverrides(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{})
-
-	ov, err := parseOverridesForm(r)
-
-	require.NoError(t, err)
-	require.Equal(t, overrides{}, ov)
-}
-
-func TestParseOverridesFormParsesProvidedFields(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{
-		"speed_pendown": {"10"},
-		"const_speed":   {"true"},
-	})
-
-	ov, err := parseOverridesForm(r)
-
-	require.NoError(t, err)
-	require.NotNil(t, ov.SpeedPendown)
-	require.Equal(t, 10, *ov.SpeedPendown)
-	require.NotNil(t, ov.ConstSpeed)
-	require.True(t, *ov.ConstSpeed)
-	require.Nil(t, ov.SpeedPenup)
-}
-
-func TestParseOverridesFormRejectsNonIntegerField(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{"speed_pendown": {"fast"}})
-
-	_, err := parseOverridesForm(r)
-
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "speed_pendown")
-}
-
-func TestParseOverridesFormRejectsInvalidConstSpeed(t *testing.T) {
-	r := httpRequestWithForm(t, url.Values{"const_speed": {"maybe"}})
-
-	_, err := parseOverridesForm(r)
-
-	require.Error(t, err)
-}
-
-func httpRequestWithForm(t *testing.T, form url.Values) *http.Request {
-	t.Helper()
-	r, err := http.NewRequest(http.MethodPost, "/jobs", strings.NewReader(form.Encode()))
-	require.NoError(t, err)
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	require.NoError(t, r.ParseForm())
-	return r
-}
-
 func TestBuildAxicliArgsNoDevicePath(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 2, Penlift: 3}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "/data/files/a.svg"}, "/data/checkpoints/1.svg", cfg, device, "")
@@ -142,7 +57,7 @@ func TestBuildAxicliArgsNoDevicePath(t *testing.T) {
 }
 
 func TestBuildAxicliArgsWithDevicePath(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "/data/files/a.svg"}, "/data/checkpoints/1.svg", cfg, device, "/dev/axidraw")
@@ -155,29 +70,17 @@ func TestBuildAxicliArgsConstSpeedFlagOnlyWhenTrue(t *testing.T) {
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	target := axicliTarget{filePath: "f.svg"}
 
-	off := basePreset()
+	off := baseSettings()
 	off.ConstSpeed = false
 	require.NotContains(t, buildAxicliArgs(target, "c.svg", off, device, ""), "--const_speed")
 
-	on := basePreset()
+	on := baseSettings()
 	on.ConstSpeed = true
 	require.Contains(t, buildAxicliArgs(target, "c.svg", on, device, ""), "--const_speed")
 }
 
-func TestBuildAxicliArgsAppliesOverriddenSpeed(t *testing.T) {
-	device := deviceConfigView{Model: 1, Penlift: 1}
-	base := basePreset()
-	overridden := 99
-	resolved := (overrides{SpeedPendown: &overridden}).apply(base)
-
-	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "c.svg", resolved, device, "")
-
-	require.Contains(t, args, "99")
-	require.NotContains(t, args, "25")
-}
-
 func TestBuildAxicliArgsWholeModeUsesPlotMode(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "c.svg", cfg, device, "")
@@ -187,7 +90,7 @@ func TestBuildAxicliArgsWholeModeUsesPlotMode(t *testing.T) {
 }
 
 func TestBuildAxicliArgsLayersModeUsesLayerModeAndNumber(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	layer := 5
 
@@ -197,7 +100,7 @@ func TestBuildAxicliArgsLayersModeUsesLayerModeAndNumber(t *testing.T) {
 }
 
 func TestBuildAxicliArgsAlwaysIncludesCheckpointOutput(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 
 	args := buildAxicliArgs(axicliTarget{filePath: "f.svg"}, "checkpoints/9.svg", cfg, device, "")
@@ -207,7 +110,7 @@ func TestBuildAxicliArgsAlwaysIncludesCheckpointOutput(t *testing.T) {
 }
 
 func TestBuildAxicliArgsResumeUsesResPlotModeIgnoringLayerNumber(t *testing.T) {
-	cfg := basePreset()
+	cfg := baseSettings()
 	device := deviceConfigView{Model: 1, Penlift: 1}
 	layer := 2
 
@@ -221,9 +124,11 @@ func TestBuildAxicliArgsResumeUsesResPlotModeIgnoringLayerNumber(t *testing.T) {
 // submitJob POSTs a Job-creation form to fileID's upload-scoped endpoint
 // (POST /uploads/{id}/jobs) — the print page's route (ADR-0017) — without a
 // file_id form field, since the URL itself scopes the request to fileID.
+// Any Plot Settings field form doesn't carry is sent with its default, as
+// the print page always sends every input (see withPlotSettings).
 func submitJob(t *testing.T, s *Server, fileID int64, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	return doForm(t, s, http.MethodPost, "/uploads/"+strconv.FormatInt(fileID, 10)+"/jobs", form)
+	return doForm(t, s, http.MethodPost, "/uploads/"+strconv.FormatInt(fileID, 10)+"/jobs", withPlotSettings(form))
 }
 
 var printJobIDPattern = regexp.MustCompile(`id="print-job-(\d+)"`)
@@ -348,41 +253,11 @@ func TestJobSubmitAndComplete(t *testing.T) {
 		t.Fatal("axicli was not invoked")
 	}
 	require.Contains(t, gotArgs, "--speed_pendown")
-	require.Contains(t, gotArgs, "25") // preset's default, no override supplied
+	require.True(t, argPair(gotArgs, "--speed_pendown", "25"), "the submitted Plot Settings reach axicli")
 
 	require.Eventually(t, func() bool {
 		return strings.Contains(jobRow(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
-}
-
-func TestJobSubmitAppliesPassOverride(t *testing.T) {
-	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
-
-	argsCh := make(chan []string, 1)
-	s.runAxicli = func(_ context.Context, args ...string) ([]byte, error) {
-		argsCh <- args
-		return []byte("ok"), nil
-	}
-
-	rr := submitJob(t, s, fileID, url.Values{
-		"preset_id":     {strconv.FormatInt(presetID, 10)},
-		"speed_pendown": {"5"},
-	})
-	require.Equal(t, http.StatusOK, rr.Code)
-	jobID := firstPrintJobID(t, rr.Body.String())
-
-	select {
-	case gotArgs := <-argsCh:
-		require.Contains(t, gotArgs, "5")
-		require.NotContains(t, gotArgs, "25", "the preset's un-overridden default must not be used")
-	case <-time.After(2 * time.Second):
-		t.Fatal("axicli was not invoked")
-	}
-
-	require.Eventually(t, func() bool {
-		return strings.Contains(jobRow(t, s, jobID), "complete")
-	}, 2*time.Second, 10*time.Millisecond, "must wait for the background goroutine to finish before the test tears down its FileStore temp dir")
 }
 
 func TestJobRetryAfterFailureRunsFresh(t *testing.T) {
@@ -407,9 +282,7 @@ func TestJobRetryAfterFailureRunsFresh(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "failed")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {
@@ -469,10 +342,10 @@ func TestJobRetryRejectedWhenNotFailed(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "complete")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusConflict, rr.Code)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
+	require.Equal(t, http.StatusOK, rr.Code, "htmx only swaps a 2xx, so the rejection renders inside the status card")
+	require.Contains(t, rr.Body.String(), "only a failed job can be retried")
+	require.Equal(t, http.StatusConflict, postJob(t, s, jobID, "retry").Code, "a request not from the status card gets a plain error")
 }
 
 func TestJobSubmitRejectedWhileAlreadyPrinting(t *testing.T) {
@@ -694,9 +567,7 @@ func TestJobLayersModeAdvanceRunsNextLayerThenCompletes(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "awaiting-next-pass")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	var secondArgs []string
@@ -738,9 +609,7 @@ func TestJobLayersModeAdvanceRejectedBeforeAwaitingNextPass(t *testing.T) {
 		t.Fatal("axicli was not invoked")
 	}
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusConflict, rr.Code)
 
 	close(release)
@@ -831,10 +700,7 @@ func TestAdvanceFromPrintPageRendersPrintJobStatusFragment(t *testing.T) {
 	fileID, presetID := seedLayeredFileAndPreset(t, s)
 	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
 
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	req.Header.Set("HX-Target", "print-job-"+strconv.FormatInt(jobID, 10))
-	s.ServeHTTP(rr, req)
+	rr := advanceFromPrintPage(t, s, jobID, plotSettingsValues())
 
 	require.Equal(t, http.StatusOK, rr.Code)
 	body := rr.Body.String()
@@ -865,9 +731,7 @@ func TestJobLayersModeFailedPassCanBeRetriedThenAdvanced(t *testing.T) {
 		return strings.Contains(jobRow(t, s, jobID), "failed")
 	}, 2*time.Second, 10*time.Millisecond)
 
-	rr = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/retry", nil)
-	s.ServeHTTP(rr, req)
+	rr = retryFromPrintPage(t, s, jobID, plotSettingsValues())
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {
@@ -983,9 +847,7 @@ func TestJobLayersModeHoldsDeviceClaimThroughAwaitingNextPass(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Contains(t, rr.Body.String(), "already printing")
 
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/advance", nil)
-	rr = httptest.NewRecorder()
-	s.ServeHTTP(rr, req)
+	rr = postJob(t, s, jobID, "advance")
 	require.Equal(t, http.StatusOK, rr.Code)
 
 	require.Eventually(t, func() bool {
@@ -1019,12 +881,11 @@ func TestJobSubmitRejectsInvalidMode(t *testing.T) {
 
 // postJob issues a bodyless POST to one of a Job's action endpoints
 // (pause/resume/cancel/retry/advance), the shape all of them share.
+// postJob posts a Job action the way the page's buttons do, with the
+// (default) Plot Settings inputs included — Advance and Retry need them.
 func postJob(t *testing.T, s *Server, jobID int64, action string) *httptest.ResponseRecorder {
 	t.Helper()
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/"+action, nil)
-	s.ServeHTTP(rr, req)
-	return rr
+	return doForm(t, s, http.MethodPost, "/jobs/"+strconv.FormatInt(jobID, 10)+"/"+action, withPlotSettings(nil))
 }
 
 // checkpointPathFromArgs extracts the -o flag's value from a captured
@@ -1367,10 +1228,10 @@ func passStatus(t *testing.T, s *Server, passID int64) string {
 
 func TestTryStartPassRunFailsIfStatusChangedConcurrently(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 
 	// Simulate a concurrent synchronous cancel landing between executePass
@@ -1385,10 +1246,10 @@ func TestTryStartPassRunFailsIfStatusChangedConcurrently(t *testing.T) {
 
 func TestTryStartPassRunSucceedsWhenStatusMatches(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 
 	started, err := s.tryStartPassRun(ctx, passID, "pending")
@@ -1399,10 +1260,10 @@ func TestTryStartPassRunSucceedsWhenStatusMatches(t *testing.T) {
 
 func TestTryCancelIfNotRunningFailsWhenAlreadyRunning(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
-	passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+	passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 	require.NoError(t, err)
 	require.NoError(t, s.setPassStatus(ctx, passID, "running", ""))
 
@@ -1414,11 +1275,11 @@ func TestTryCancelIfNotRunningFailsWhenAlreadyRunning(t *testing.T) {
 
 func TestTryCancelIfNotRunningSucceedsWhenPendingOrPaused(t *testing.T) {
 	s := newTestServer(t)
-	fileID, presetID := seedFileAndPreset(t, s)
+	fileID, _ := seedFileAndPreset(t, s)
 	ctx := context.Background()
 
 	for _, status := range []string{"pending", "paused"} {
-		passID, err := s.insertJobAndPasses(ctx, fileID, presetID, "whole", nil, overrides{})
+		passID, err := s.insertJobAndPasses(ctx, fileID, "whole", nil, defaultPlotSettings(), plotSettingsSource{})
 		require.NoError(t, err)
 		require.NoError(t, s.setPassStatus(ctx, passID, status, ""))
 
@@ -1427,4 +1288,100 @@ func TestTryCancelIfNotRunningSucceedsWhenPendingOrPaused(t *testing.T) {
 		require.True(t, cancelled, "status %q", status)
 		require.Equal(t, "cancelled", passStatus(t, s, passID))
 	}
+}
+
+// jobActionPattern matches any button that posts a Job action.
+var jobActionPattern = regexp.MustCompile(`hx-post="/jobs/\d+/(advance|pause|resume|cancel|retry)"`)
+
+func TestJobsPageIsReadOnlyHistory(t *testing.T) {
+	t.Run("awaiting-next-pass", func(t *testing.T) {
+		s := newTestServer(t)
+		fileID, presetID := seedLayeredFileAndPreset(t, s)
+		jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+		require.NotRegexp(t, jobActionPattern, jobsPage(t, s), "/jobs is read-only history; the print page is the only place that acts on a Job")
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+	})
+	t.Run("printing", func(t *testing.T) {
+		s := newTestServer(t)
+		fileID, _ := seedFileAndPreset(t, s)
+		jobID := startInterruptiblePass(t, s, fileID)
+
+		require.NotRegexp(t, jobActionPattern, jobsPage(t, s))
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+
+		require.Equal(t, http.StatusOK, postJob(t, s, jobID, "pause").Code)
+		require.Eventually(t, func() bool {
+			return strings.Contains(jobRow(t, s, jobID), "paused")
+		}, 2*time.Second, 10*time.Millisecond)
+		require.NotRegexp(t, jobActionPattern, jobRow(t, s, jobID))
+	})
+}
+
+func TestPrintPageCurrentJobOffersPauseResumeAndCancel(t *testing.T) {
+	s := newTestServer(t)
+	fileID, _ := seedFileAndPreset(t, s)
+	jobID := startInterruptiblePass(t, s, fileID)
+	target := `hx-target="#print-job-` + itoa(jobID) + `"`
+
+	status := printStatus(t, s, jobID)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/pause"[^>]*`+target, status)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*`+target, status)
+	require.NotContains(t, status, "/resume")
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "pause").Code)
+	require.Eventually(t, func() bool {
+		return strings.Contains(printStatus(t, s, jobID), "paused")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	status = printStatus(t, s, jobID)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/resume"[^>]*`+target, status)
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*`+target, status)
+	require.NotContains(t, status, "/pause")
+
+	require.Equal(t, http.StatusOK, postJob(t, s, jobID, "cancel").Code)
+	status = printStatus(t, s, jobID)
+	require.Contains(t, status, "cancelled")
+	require.NotRegexp(t, jobActionPattern, status, "a terminal Job offers no actions")
+}
+
+func TestPrintPageCurrentJobOffersCancelWhileAwaitingNextPass(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	require.Regexp(t, `hx-post="/jobs/`+itoa(jobID)+`/cancel"[^>]*hx-target="#print-job-`+itoa(jobID)+`"`, printStatus(t, s, jobID))
+}
+
+// postJobFromPrintPage posts a Job action the way the print page's status
+// card does: targeting that card, with the Plot Settings inputs.
+func postJobFromPrintPage(t *testing.T, s *Server, jobID int64, action string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/jobs/"+itoa(jobID)+"/"+action, strings.NewReader(withPlotSettings(nil).Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Target", "print-job-"+itoa(jobID))
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestRejectedPauseResumeCancelShowInPrintPageCard(t *testing.T) {
+	s := newTestServer(t)
+	fileID, presetID := seedLayeredFileAndPreset(t, s)
+	jobID := submitLayersJobAwaitingNextPass(t, s, fileID, presetID)
+
+	for action, msg := range map[string]string{
+		"pause":  "job is not currently printing",
+		"resume": "job is not paused",
+	} {
+		rr := postJobFromPrintPage(t, s, jobID, action)
+		require.Equal(t, http.StatusOK, rr.Code, "%s: htmx only swaps a 2xx, so the rejection renders inside the status card", action)
+		require.Contains(t, rr.Body.String(), `id="print-job-`+itoa(jobID)+`"`)
+		require.Contains(t, rr.Body.String(), msg)
+	}
+
+	require.Equal(t, http.StatusOK, postJobFromPrintPage(t, s, jobID, "cancel").Code)
+	rr := postJobFromPrintPage(t, s, jobID, "cancel")
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "job cannot be cancelled from its current state")
 }
