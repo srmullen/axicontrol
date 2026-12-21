@@ -57,7 +57,7 @@ func (s *Server) handleListUploads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderPage(w, "uploads_content", uploadsSectionView{Uploads: uploads})
+	s.renderPage(w, r, "uploads_content", uploadsSectionView{Uploads: uploads})
 }
 
 // rerenderUploadsSection re-loads the upload list and renders it plus the

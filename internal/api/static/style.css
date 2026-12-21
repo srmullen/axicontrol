@@ -1,83 +1,326 @@
+/*
+ * axicontrol's one stylesheet (ADR-0012: plain CSS, no build step).
+ *
+ * The look is the companion app tsdraw's, so the two tools read as one
+ * family: the same tokens, type, hairline borders and single accent, and the
+ * same shell — a fixed aside beside a toolbar band. A drawing is shown as a
+ * white sheet on the grey pane, as tsdraw shows it.
+ */
+
+:root {
+  --ink: #1a1a1a;
+  --muted: #6b6b6b;
+  --line: #e0e0e0;
+  --panel: #fbfbfb;
+  --pane: #efefef;
+  --accent: #2a5db0;
+  --accent-wash: #eaf0fa;
+  --alarm: #b00020;
+  --alarm-wash: #fdecee;
+  --caution: #8a5a00;
+  --caution-wash: #fff8e1;
+  --ok: #1e6b34;
+  --ok-wash: #e9f5ec;
+  --band: 3.25rem;
+  --mono: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
 body {
-  font-family: system-ui, sans-serif;
-  max-width: 60rem;
-  margin: 2rem auto;
-  padding: 0 1rem;
-  color: #1a1a1a;
+  margin: 0;
+  color: var(--ink);
+  background: var(--panel);
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-nav {
-  margin-bottom: 1.5rem;
-  display: flex;
-  gap: 1rem;
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
+
+/* tsdraw's section head: small caps, muted, out of the way of the sheet. */
+h2, h3 {
+  margin: 0 0 0.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
 }
 
-nav a {
-  text-decoration: none;
-  color: #0a58ca;
+p { margin: 0 0 0.6rem; }
+
+/* ---- controls ---------------------------------------------------------- */
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { color: var(--muted); cursor: default; }
+
+/* The one thing a section is for gets the accent, like tsdraw's Draw. */
+button[type="submit"] {
+  border-color: var(--accent);
+  color: var(--accent);
   font-weight: 600;
 }
+button[hx-delete], button[hx-post$="/cancel"] { color: var(--alarm); }
+
+input[type="text"], input[type="number"], input[type="url"], select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+  font-variant-numeric: tabular-nums;
+}
+input:focus, select:focus, button:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-wash);
+}
+input:disabled { background: var(--panel); color: var(--muted); }
+
+/* Label above control, as in tsdraw's params panel. */
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  color: var(--muted);
+  min-width: 0;
+}
+label > input, label > select { color: var(--ink); }
+label:has(> input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+form.inline, div.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: end;
+  margin-bottom: 0.6rem;
+}
+form.inline > label { flex: 1 1 8rem; }
+
+/* ---- tables ------------------------------------------------------------ */
 
 table {
   border-collapse: collapse;
   width: 100%;
-  margin-bottom: 1.5rem;
+  font-variant-numeric: tabular-nums;
 }
-
-th, td {
-  border: 1px solid #ddd;
-  padding: 0.4rem 0.6rem;
+th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
   text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+tbody tr:hover { background: #fff; }
+td:last-child { text-align: right; white-space: nowrap; }
+td form.inline { margin: 0; text-align: left; }
+
+/* ---- messages ---------------------------------------------------------- */
+
+.error, .warning, .success, .banner {
+  margin: 0 0 0.6rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 3px;
+  border-left: 3px solid;
+}
+.error { color: var(--alarm); background: var(--alarm-wash); }
+.error:empty { display: none; }
+.warning { color: var(--caution); background: var(--caution-wash); }
+.success { color: var(--ok); background: var(--ok-wash); }
+.banner.busy { color: var(--accent); background: var(--accent-wash); }
+
+pre {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.7rem;
+  max-height: 14rem;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-form.inline {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-  gap: 0.5rem;
-  align-items: end;
-  margin-bottom: 1rem;
-}
+details summary { cursor: pointer; color: var(--accent); }
+details p { margin: 0.3rem 0 0; color: var(--muted); }
 
-form.inline label {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.85rem;
-}
+/* ---- status chips ------------------------------------------------------ */
 
-.error {
-  color: #b3261e;
+.status {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: #fff;
+  color: var(--muted);
 }
+.status-printing, .status-queued { color: var(--accent); border-color: var(--accent); background: var(--accent-wash); }
+.status-awaiting-next-pass, .status-paused { color: var(--caution); border-color: #e5c27a; background: var(--caution-wash); }
+.status-failed { color: var(--alarm); border-color: #e7a3ad; background: var(--alarm-wash); }
+.status-complete { color: var(--ok); border-color: #a9d3b4; background: var(--ok-wash); }
 
-.success {
-  color: #1e7a34;
-}
-
-.warning {
-  color: #9a6700;
-}
-
-button {
-  cursor: pointer;
-}
-
-.upload-preview-image {
-  max-width: 100%;
-  border: 1px solid #ddd;
-}
+/* ---- uploads ----------------------------------------------------------- */
 
 .dropzone {
-  border: 2px dashed #ddd;
-  border-radius: 0.5rem;
+  border: 1px dashed var(--muted);
+  border-radius: 4px;
   padding: 1rem;
-  margin-bottom: 1rem;
+  background: repeating-linear-gradient(45deg, #fff, #fff 6px, #fafafa 6px, #fafafa 12px);
+}
+.dropzone form.inline { margin: 0; }
+.dropzone-hint { margin: 0.4rem 0 0; color: var(--muted); }
+
+/* ---- the sheet: a drawing on paper, on the grey pane ------------------- */
+
+.upload-preview-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  box-shadow: 0 1px 4px #0003;
 }
 
-.dropzone-hint {
-  margin: 0.5rem 0 0;
-  color: #666;
-  font-size: 0.85rem;
+.crumb { font-weight: 400; }
+.crumb-sep { color: var(--muted); font-weight: 400; }
+.shell { display: flex; height: 100%; }
+
+aside {
+  display: flex;
+  flex-direction: column;
+  width: 14rem;
+  flex: none;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+aside header {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-height: var(--band);
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  letter-spacing: 0.02em;
+}
+aside nav { padding: 0.7rem 0.9rem; }
+aside nav ul { list-style: none; margin: 0 0 1rem; padding: 0; }
+aside nav li + li { margin-top: 0.2rem; }
+/* tsdraw's list rows: bordered buttons, the open one in the accent. */
+aside nav a {
+  display: block;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+}
+aside nav a:hover { border-color: var(--muted); text-decoration: none; }
+aside nav a[aria-current] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+main { flex: 1; min-width: 0; overflow: auto; background: #fff; }
+
+/* Every page's title is the toolbar band. */
+main > h1, .print-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: var(--band);
+  padding: 0.5rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+main > h1 + p { padding: 0.8rem 0.9rem 0; color: var(--muted); max-width: 70ch; }
+main > div[id$="-section"], main > form { padding: 0.4rem 0.9rem 1.2rem; overflow-x: auto; }
+main > div[id$="-section"] > h2 { margin-top: 1.5rem; }
+.dropzone { margin-top: 1.2rem; }
+#device-config-form { max-width: 28rem; }
+
+/* ---- print page -------------------------------------------------------- */
+
+.print-page > :not(.print-title):not(#print-preview) {
+  margin-left: auto;
+  width: 22rem;
+  padding: 0.8rem 0.9rem;
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.print-page > #advance-warnings:empty { display: none; }
+.print-page { min-height: 100%; background: linear-gradient(to left, var(--panel) 22rem, transparent 22rem); }
+
+#print-preview {
+  position: fixed;
+  top: var(--band);
+  left: 14rem;
+  right: 22rem;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane);
+  border-right: 1px solid var(--line);
+}
+#print-preview > label {
+  order: -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+#print-preview > label > select { width: auto; }
+#print-preview > img {
+  margin: auto;
+  max-width: calc(100% - 3rem);
+  max-height: calc(100% - 3rem);
 }
 
-#upload-dropzone-error:empty {
-  display: none;
-}
+#plot-settings > div { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem 0.6rem; margin-top: 0.5rem; }
+/* Submit is the panel's one big action, as Draw is in tsdraw's footer; the
+   dry run sits under it at the same width rather than squeezing it. */
+#print-section form.inline { flex-direction: column; align-items: stretch; }
+#print-section form.inline button[type="submit"] { padding: 0.5rem; }
+#print-section [id^="print-job-"] { margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+#print-section [id^="print-job-"] div.inline button { flex: 1; }
+
+/* Setup's device actions as an even grid, whatever their labels. */
+#setup-section div.inline { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); align-items: stretch; }
+#setup-section form.inline > label { flex: 1 1 4rem; }
+#setup-section div.inline > button:only-child { grid-column: 1 / -1; }

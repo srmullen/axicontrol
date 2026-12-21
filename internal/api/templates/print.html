@@ -1,9 +1,11 @@
 {{define "print_content"}}
-<h1>{{.Upload.Filename}}</h1>
+<div class="print-page">
+<h1 class="print-title"><a href="/uploads" class="crumb">Uploads</a> <span class="crumb-sep">/</span> {{.Upload.Filename}}</h1>
 {{template "print_preview" .}}
 {{template "print_plot_settings" .}}
 {{template "print_setup" .Setup}}
 {{template "print_section" .}}
+</div>
 {{end}}
 
 {{define "print_preview"}}
@@ -172,7 +174,7 @@
   {{else}}
   <p>Pass {{.PassNumber}}/{{.PassCount}}</p>
   {{end}}
-  <p>Status: {{.Status}}
+  <p>Status: <span class="status status-{{.Status}}">{{.Status}}</span>
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </p>
   <div class="inline">

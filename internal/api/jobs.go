@@ -444,7 +444,7 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.renderPage(w, "jobs_content", view)
+	s.renderPage(w, r, "jobs_content", view)
 }
 
 // createJobForFile validates and creates a Job for fileID (an Upload's
