@@ -59,7 +59,7 @@ func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderPage(w, "webhooks_content", webhooksSectionView{Webhooks: webhooks})
+	s.renderPage(w, r, "webhooks_content", webhooksSectionView{Webhooks: webhooks})
 }
 
 func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {

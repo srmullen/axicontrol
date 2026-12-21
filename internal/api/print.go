@@ -212,7 +212,7 @@ func (s *Server) handleUploadPrintPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderPage(w, "print_content", view)
+	s.renderPage(w, r, "print_content", view)
 }
 
 // loadPrintPageView assembles upload's print page view: its available

@@ -30,7 +30,7 @@ func (s *Server) handleGetDeviceConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderPage(w, "device_config_content", v)
+	s.renderPage(w, r, "device_config_content", v)
 }
 
 func (s *Server) handleUpdateDeviceConfig(w http.ResponseWriter, r *http.Request) {

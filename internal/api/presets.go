@@ -110,7 +110,7 @@ func (s *Server) handleListPresets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.renderPage(w, "presets_content", presetsSectionView{Presets: presets, NewForm: newPresetFormDefaults()})
+	s.renderPage(w, r, "presets_content", presetsSectionView{Presets: presets, NewForm: newPresetFormDefaults()})
 }
 
 func (s *Server) handleCreatePreset(w http.ResponseWriter, r *http.Request) {

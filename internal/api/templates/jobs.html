@@ -30,7 +30,7 @@
   <td>{{template "plot_settings_summary" .}}</td>
   <td>{{.PassNumber}}/{{.PassCount}}</td>
   <td>
-    {{.Status}}
+    <span class="status status-{{.Status}}">{{.Status}}</span>
     {{if and (eq .Status "failed") .Output}}<details><summary>details</summary><pre>{{.Output}}</pre></details>{{end}}
   </td>
   <td>{{.CreatedAt}}</td>
