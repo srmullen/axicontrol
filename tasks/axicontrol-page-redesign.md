@@ -1,6 +1,7 @@
 ---
 name: axicontrol-page-redesign
 description: Restyle the UI to match the companion tsdraw app (Workbench layout)
+board: main
 lane: review
 created-at: "2026-12-21"
 created-by: seanmullen
